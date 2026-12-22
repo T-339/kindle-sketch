@@ -4,6 +4,8 @@ import json
 import os
 import sys
 
+from .launcher import is_good
+
 WHOLE_SCREEN = "Whole screen"
 
 
@@ -53,6 +55,9 @@ class Settings:
         self.profiles = {WHOLE_SCREEN: new_profile()}
         self.current = WHOLE_SCREEN
         self.allowed = {}          # device id -> name
+        self.open_on_plug = False
+        self.program = None        # see launcher.describe_window
+        self.usb_tablet = None     # {"id", "name"} of the tablet on the USB cable
         self._load()
 
     def _load(self):
@@ -66,6 +71,12 @@ class Settings:
             if data.get("current") in self.profiles:
                 self.current = data["current"]
             self.allowed = {str(k): str(v) for k, v in data.get("allowed", {}).items()}
+            if is_good(data.get("program")):
+                self.program = data["program"]
+            tablet = data.get("usb_tablet")
+            if isinstance(tablet, dict) and isinstance(tablet.get("id"), str):
+                self.usb_tablet = {"id": tablet["id"], "name": str(tablet.get("name", ""))}
+            self.open_on_plug = data.get("open_on_plug") is True
         except FileNotFoundError:
             pass
         except (ValueError, AttributeError, OSError):
@@ -75,7 +86,9 @@ class Settings:
                 pass
 
     def save(self):
-        data = {"profiles": self.profiles, "current": self.current, "allowed": self.allowed}
+        data = {"profiles": self.profiles, "current": self.current, "allowed": self.allowed,
+                "open_on_plug": self.open_on_plug, "program": self.program,
+                "usb_tablet": self.usb_tablet}
         temporary = self.path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)

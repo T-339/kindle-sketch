@@ -147,15 +147,36 @@ def _pid(handle):
     return pid.value
 
 
-def _exe(handle):
+def program_path(handle):
+    """Full path of the program a window belongs to, or "" if Windows won't say."""
     process = kernel32.OpenProcess(0x1000, False, _pid(handle))
     if not process:
         return ""
     try:
         buffer, size = ctypes.create_unicode_buffer(1024), w.DWORD(1024)
         if kernel32.QueryFullProcessImageNameW(process, 0, buffer, ctypes.byref(size)):
-            return os.path.basename(buffer.value).lower()
+            return buffer.value
         return ""
+    finally:
+        kernel32.CloseHandle(process)
+
+
+def _exe(handle):
+    return os.path.basename(program_path(handle)).lower()
+
+
+def store_app_id(handle):
+    """The ID of a Store app such as Paint, or "" for an ordinary program."""
+    process = kernel32.OpenProcess(0x1000, False, _pid(handle))
+    if not process:
+        return ""
+    try:
+        buffer, size = ctypes.create_unicode_buffer(256), w.UINT(256)
+        try:
+            result = kernel32.GetApplicationUserModelId(w.HANDLE(process), ctypes.byref(size), buffer)
+        except AttributeError:
+            return ""
+        return buffer.value if result == 0 else ""
     finally:
         kernel32.CloseHandle(process)
 

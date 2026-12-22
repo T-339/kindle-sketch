@@ -12,7 +12,7 @@ import tkinter as tk
 from collections import deque
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import APP_NAME, APP_VERSION, protocol, selftest, settings as store, winapi
+from . import APP_NAME, APP_VERSION, launcher, protocol, selftest, settings as store, usb, winapi
 from .bridge import Bridge
 from .mapping import Rect
 from .overlay import AreaOverlay
@@ -73,11 +73,17 @@ class App:
         self.tabs = tabs
         self.setup_page = self._page("Set up")
         self.test_page = self._page("Test")
+        self.usb_page = self._page("USB")
         self.numbers_page = self._page("Diagnostics")
         self._build_setup()
         self._build_test()
+        self._build_usb()
         self._build_numbers()
         self.refresh_profiles()
+        self.watcher = usb.PlugWatcher()
+        self.learning = None            # USB list from before the tablet was plugged in
+        self.next_look = 0
+        self.refresh_usb()
         self.tick()
 
     # ----- building blocks -----
@@ -206,6 +212,44 @@ class App:
         self.root.bind("<Configure>", self.window_moved)
         self.clear_practice()
 
+    def _build_usb(self):
+        page = self.usb_page
+        ttk.Label(page, text="Open a drawing program when the tablet is plugged in",
+                  style="Head.TLabel").pack(anchor="w")
+        ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left", text=(
+            "The USB cable is the signal, and charges the tablet. Drawing itself still goes "
+            "over Wi-Fi.")).pack(anchor="w", pady=(2, 14))
+
+        ttk.Label(page, text="1.  Your tablet", style="Head.TLabel").pack(anchor="w")
+        self.usb_tablet_text = ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left")
+        self.usb_tablet_text.pack(anchor="w", pady=4)
+        self.learn_button = self._button(page, "Recognise my tablet...", self.learn_tablet)
+        self.learn_button.pack(anchor="w")
+
+        ttk.Label(page, text="2.  The program to open", style="Head.TLabel").pack(
+            anchor="w", pady=(18, 0))
+        self.program_text = ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left")
+        self.program_text.pack(anchor="w", pady=4)
+        row = ttk.Frame(page)
+        row.pack(anchor="w")
+        self._button(row, "Choose from open programs...", self.pick_program).pack(side="left")
+        self._button(row, "Browse...", self.browse_program).pack(side="left", padx=8)
+        self.try_button = self._button(row, "Try it now", self.open_program)
+        self.try_button.pack(side="left")
+
+        ttk.Label(page, text="3.  Switch it on", style="Head.TLabel").pack(anchor="w", pady=(18, 0))
+        self.open_on_plug = tk.BooleanVar()
+        self.plug_check = ttk.Checkbutton(page, variable=self.open_on_plug, command=self.change_plug,
+                                          text="Open the program when I plug in the tablet")
+        self.plug_check.pack(anchor="w", pady=4)
+        self.with_windows = tk.BooleanVar(value=winapi.IS_WINDOWS and launcher.starts_with_windows())
+        ttk.Checkbutton(page, variable=self.with_windows, command=self.change_with_windows,
+                        text="Start Drawing Bridge with Windows, minimised").pack(anchor="w", pady=4)
+        ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left", text=(
+            "Drawing Bridge has to be running to notice the cable, so switch on both.")).pack(anchor="w")
+        self.usb_result = ttk.Label(page, wraplength=680, justify="left")
+        self.usb_result.pack(anchor="w", pady=(16, 0))
+
     def _build_numbers(self):
         page = self.numbers_page
         ttk.Label(page, text="Where a stroke goes wrong", style="Head.TLabel").pack(anchor="w")
@@ -229,6 +273,7 @@ class App:
     def tick(self):
         try:
             self.update_status()
+            self.look_at_usb(time.monotonic())
         finally:
             self.root.after(200, self.tick)
 
@@ -358,16 +403,20 @@ class App:
         self.mark_area(None)
 
     def pick_window(self):
+        self.choose_window("Choose the drawing program", "Open a picture or a new page in it first.",
+                           "Next: mark the page", self.mark_area)
+
+    def choose_window(self, title, advice, button, chosen):
         found = winapi.windows()
         if not found:
             messagebox.showinfo(APP_NAME, "Open your drawing program first, then try again.",
                                 parent=self.root)
             return
         dialog = tk.Toplevel(self.root, bg=CARD, padx=18, pady=18)
-        dialog.title("Choose the drawing program")
+        dialog.title(title)
         dialog.transient(self.root)
         dialog.geometry("+%d+%d" % (self.root.winfo_rootx() + 60, self.root.winfo_rooty() + 80))
-        tk.Label(dialog, text="Open a picture or a new page in it first.", bg=CARD, fg=TEXT,
+        tk.Label(dialog, text=advice, bg=CARD, fg=TEXT,
                  font=("Segoe UI", 11)).pack(anchor="w", pady=(0, 8))
         box = tk.Listbox(dialog, width=70, height=min(12, len(found)), bg=BACK, fg=TEXT,
                          font=("Segoe UI", 11), selectbackground=GOOD, relief="flat",
@@ -381,9 +430,9 @@ class App:
             if box.curselection():
                 window = found[box.curselection()[0]]
                 dialog.destroy()
-                self.mark_area(window)
+                chosen(window)
         box.bind("<Double-Button-1>", choose)
-        self._button(dialog, "Next: mark the page", choose, GOOD).pack(anchor="e", pady=(12, 0))
+        self._button(dialog, button, choose, GOOD).pack(anchor="e", pady=(12, 0))
         dialog.grab_set()
 
     def mark_area(self, window):
@@ -563,6 +612,115 @@ class App:
         log.info("Automatic check: %s", result)
         self.aim_at_practice()
 
+    # ----- opening a program when the tablet is plugged in -----
+
+    def refresh_usb(self):
+        s = self.settings
+        self.usb_tablet_text.configure(text=(
+            "%s, %s." % (s.usb_tablet["name"] or "Tablet",
+                         "plugged in now" if self.watcher.present else "not plugged in")
+            if s.usb_tablet else "Not set yet."))
+        self.program_text.configure(text=s.program["name"] if s.program else "Not chosen yet.")
+        ready = bool(s.program and s.usb_tablet)
+        self.try_button.configure(state="normal" if s.program else "disabled")
+        self.plug_check.configure(state="normal" if ready else "disabled")
+        self.open_on_plug.set(s.open_on_plug and ready)
+
+    def look_at_usb(self, now):
+        s = self.settings
+        waiting = self.learning is not None
+        if now < self.next_look or not (waiting or s.usb_tablet):
+            return
+        self.next_look = now + (0.5 if waiting else 1.5)
+        devices = usb.connected()
+        if waiting:
+            self._learn_from(devices, now)
+            return
+        was = self.watcher.present
+        plugged_in = self.watcher.look(devices, s.usb_tablet["id"], now)
+        if self.watcher.present != was:
+            self.refresh_usb()
+        if plugged_in and s.open_on_plug and s.program:
+            log.info("Tablet plugged in")
+            self.open_program()
+
+    def learn_tablet(self):
+        if self.learning is not None:
+            self._stop_learning("Stopped.")
+            return
+        devices = usb.connected()
+        if devices is None:
+            self.usb_result.configure(text="Windows did not list the USB devices. Try again.")
+            return
+        self.learning = {d.id for d in devices}
+        self.learn_until = time.monotonic() + 60
+        self.learn_button.configure(text="Stop looking")
+        self.usb_result.configure(text=(
+            "Plug the tablet in now. If it is plugged in already, unplug it, wait a moment, "
+            "and plug it in again."))
+
+    def _learn_from(self, devices, now):
+        if devices is None:
+            return
+        fresh = [d for d in devices if d.id not in self.learning]
+        self.learning &= {d.id for d in devices}     # unplugged ones count as new next time
+        if len(fresh) == 1:
+            device = fresh[0]
+            self.settings.usb_tablet = {"id": device.id, "name": device.name}
+            self.settings.save()
+            self.watcher.forget()                    # do not open anything for this one
+            log.info("Tablet recognised on USB: %s (%s)", device.name, device.id)
+            self._stop_learning("Recognised: %s." % (device.name or "a USB device"))
+        elif fresh:
+            self._stop_learning("Several devices appeared at once. Plug in only the tablet.")
+        elif now > self.learn_until:
+            self._stop_learning("Nothing new was plugged in. Try another cable: some only charge.")
+
+    def _stop_learning(self, message):
+        self.learning = None
+        self.learn_button.configure(text="Recognise my tablet...")
+        self.usb_result.configure(text=message)
+        self.refresh_usb()
+
+    def _use_program(self, program):
+        if not launcher.is_good(program):
+            self.usb_result.configure(text="Windows does not say where that program is. Use Browse.")
+            return
+        self.settings.program = program
+        self.settings.save()
+        self.usb_result.configure(text="")
+        self.refresh_usb()
+
+    def pick_program(self):
+        self.choose_window("Choose the program to open", "Open the drawing program first, "
+                           "so that it is in this list.", "Use this program",
+                           lambda window: self._use_program(launcher.describe_window(window)))
+
+    def browse_program(self):
+        path = filedialog.askopenfilename(parent=self.root, title="Choose the program to open",
+                                          filetypes=[("Programs and shortcuts", "*.exe *.lnk")])
+        if path:
+            self._use_program(launcher.describe_file(path))
+
+    def open_program(self):
+        try:
+            message = launcher.open_program(self.settings.program)
+        except OSError as error:
+            message = str(error)
+        log.info("%s", message)
+        self.usb_result.configure(text=message)
+
+    def change_plug(self):
+        self.settings.open_on_plug = self.open_on_plug.get()
+        self.settings.save()
+
+    def change_with_windows(self):
+        try:
+            launcher.start_with_windows(self.with_windows.get())
+        except OSError as error:
+            self.with_windows.set(not self.with_windows.get())
+            self.usb_result.configure(text="Windows did not allow that: %s" % error)
+
     # ----- the rest -----
 
     def save_report(self):
@@ -624,7 +782,12 @@ def main():
         try:
             log.info("%s %s started", APP_NAME, APP_VERSION)
             App(root, bridge, recent)
-            root.deiconify()
+            if launcher.BACKGROUND in sys.argv:
+                root.iconify()
+            else:
+                root.deiconify()
+            if winapi.IS_WINDOWS and launcher.starts_with_windows():
+                launcher.start_with_windows(True)     # this folder may have been moved
             root.mainloop()
         finally:
             bridge.close()       # whatever happens, the button is released

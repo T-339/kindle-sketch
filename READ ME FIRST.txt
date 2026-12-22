@@ -45,6 +45,20 @@ PART 3: DRAW IN A WINDOWS PROGRAM
 9. Press Start drawing and draw on the tablet. Press Stop when you are done.
 
 
+PART 4: OPEN YOUR DRAWING PROGRAM BY PLUGGING IN THE TABLET
+
+1. On the PC open the USB page of Drawing Bridge.
+2. Press "Recognise my tablet...", then plug in the ASUS with its USB cable.
+   If it finds nothing, try another cable: some can only charge.
+3. Open your drawing program, press "Choose from open programs..." and pick it.
+   Press "Try it now" to check.
+4. Tick both boxes. From then on, plugging in the tablet opens the program.
+
+Keep Drawing Bridge running (minimised is fine), or it cannot notice the cable.
+Nothing opens if the tablet was already plugged in when Windows started.
+Drawing itself still uses Wi-Fi, so the tablet must stay on the same network.
+
+
 IF STROKES JOIN UP, OR SOMETHING ELSE GOES WRONG
 
 On the PC open the Diagnostics page, press "Save a report..." and send me the file.

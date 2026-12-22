@@ -62,7 +62,7 @@ public class BridgeClientTest implements BridgeClient.Listener {
 
     private void connect() throws Exception {
         client.start("127.0.0.1", server.getLocalPort());
-        accept("WELCOME 1 Terry%20PC");
+        accept("WELCOME 1 My%20PC");
         waitFor(BridgeClient.Link.CONNECTED);
     }
 
