@@ -26,6 +26,8 @@ class AreaOverlay:
         # A separate window, because the overlay itself is see-through.
         self.bar = tk.Toplevel(root, bg="#1d2530")
         self.bar.overrideredirect(True)
+        # Owned by the overlay, so Windows keeps it in front when the overlay is clicked.
+        self.bar.transient(self.top)
         self.bar.attributes("-topmost", True)
         tk.Label(self.bar, text="Drag a box around the page in your drawing program.\n"
                  "Drag its edges to adjust it.", bg="#1d2530", fg="#e8edf2", justify="left",
@@ -40,7 +42,7 @@ class AreaOverlay:
         self.bar.geometry("%+d%+d" % (root.winfo_screenwidth() // 2 - width // 2, 24))
         self.canvas.bind("<Button-1>", self.press)
         self.canvas.bind("<B1-Motion>", self.drag)
-        self.canvas.bind("<ButtonRelease-1>", lambda e: setattr(self, "mode", None))
+        self.canvas.bind("<ButtonRelease-1>", self.drop)
         for window in (self.top, self.bar):
             window.bind("<Escape>", lambda e: self.cancel())
             window.bind("<Return>", lambda e: self.save())
@@ -81,6 +83,10 @@ class AreaOverlay:
                 bottom = max(y, top + SMALLEST)
             self.rect = Rect(left, top, right - left, bottom - top)
         self.draw()
+
+    def drop(self, event):
+        self.mode = None
+        self.bar.lift()
 
     def draw(self):
         self.canvas.delete("all")

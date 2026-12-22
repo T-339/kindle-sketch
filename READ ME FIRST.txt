@@ -1,0 +1,55 @@
+SKETCHBOOK AND DRAWING BRIDGE
+=============================
+
+You need: the ASUS tablet, a Windows PC, and both on the same Wi-Fi.
+
+
+PART 1: PUT THE APP ON THE TABLET
+
+1. On the tablet open Settings > Security and tick "Unknown sources".
+2. Copy Sketchbook.apk to the tablet with the USB cable (the Download folder).
+3. On the tablet open File Manager, go to Download and tap Sketchbook.apk.
+4. Tap Install, then Open.
+
+Your old Sketchpad app stays installed. The new one is called Sketchbook.
+
+
+PART 2: DRAW ON THE TABLET ALONE
+
+* One finger draws. Two fingers move and zoom the page.
+* Tap Pen or Eraser a second time to change its size.
+* Menu (three lines) > Save picture puts a PNG in Pictures/Sketchbook.
+* The arrow at the bottom of the toolbar hides it. The one at the left edge
+  brings it back.
+* Your drawing saves itself. It is still there after closing the app.
+
+
+PART 3: DRAW IN A WINDOWS PROGRAM
+
+1. Close the old Python receiver if it is running.
+2. Right-click the ZIP file, choose Extract All, and open the "companion" folder.
+3. Double-click "Start Drawing Bridge.bat".
+   If Windows shows a blue warning: More info > Run anyway.
+   If Windows Firewall asks: tick Private networks, then Allow access.
+4. Open the Test page and press "Run automatic check". It should say PASSED.
+5. On the tablet: Menu > Tablet mode > Find my PC.
+   If it finds nothing, type the green address shown on the PC and tap Connect.
+6. On the PC press Allow. You only do this once.
+7. Open the Test page, press Start drawing, and draw on the tablet. Every
+   stroke should have its own colour, and none should be joined.
+8. Now a real program: open Paint (or Krita, or PhotoCraft) with a blank page.
+   On the Set up page press "Set up a drawing program...", pick it, drag the box
+   over the page, press Save area, and give it a name.
+9. Press Start drawing and draw on the tablet. Press Stop when you are done.
+
+
+IF STROKES JOIN UP, OR SOMETHING ELSE GOES WRONG
+
+On the PC open the Diagnostics page, press "Save a report..." and send me the file.
+The numbers show whether the tablet, the network or Windows is at fault.
+
+
+ONE THING I NEED FROM YOU
+
+On the tablet: Menu > Touch test. Draw lightly for a while, then firmly, and send
+a photo of the screen. It shows whether this tablet can sense pressure at all.
