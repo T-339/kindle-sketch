@@ -12,6 +12,9 @@ from .tracker import StrokeTracker
 
 log = logging.getLogger("bridge")
 
+USUAL_TABLET = (1196, 800)      # until one has connected
+NOT_MARKED = "No drawing area marked yet"
+
 
 class Bridge:
     def __init__(self, settings, backend=None, grabber=None, **server_options):
@@ -26,6 +29,7 @@ class Bridge:
         self._target = None          # Rect the current stroke is drawn into
         self._part = (0.0, 0.0, 1.0, 1.0)
         self._sent_part = None
+        self._tablet = USUAL_TABLET
         self._hover_at, self._hover_aim = -1.0, None
         self._lock = threading.RLock()
         if backend is None:
@@ -93,20 +97,60 @@ class Bridge:
             if index >= len(screens):
                 return None, None, "That monitor is not connected"
             return screens[index], None, ""
-        rect = Rect(*profile["rect"]).moved(dx, dy)
+        rect = Rect(*profile["rect"])
         if profile["kind"] == "area":
-            return rect, None, ""
+            return self._filling(rect, profile).moved(dx, dy), None, ""
         window = winapi.find_window(profile["exe"], profile["class"])
         if window is None:
             return None, None, "%s is not open" % (profile["exe"] or "The program")
         client = winapi.client_rect(window.handle)
         if client is None:
             return None, window.handle, "%s is minimised" % profile["exe"]
+        if profile["fill"]:
+            rect = mapping.between_edges(client, rect, profile["client"])
+            if rect.width < 40 or rect.height < 40:
+                return None, window.handle, "The window is too small. Make it larger."
+            return self._filling(rect, profile).moved(dx, dy), window.handle, ""
+        rect = rect.moved(dx, dy)
         visible = rect.moved(client.left, client.top).intersect(client)
         if visible.width < 10 or visible.height < 10:
             return None, window.handle, "The window is too small. Set the drawing area again."
         # Not the visible part: shrinking the target would distort the drawing.
         return rect.moved(client.left, client.top), window.handle, ""
+
+    @property
+    def tablet_ratio(self):
+        return self._tablet[0] / self._tablet[1]
+
+    def _filling(self, rect, profile):
+        """The part of a marked area that fills the tablet."""
+        if not profile["fill"] or not profile["keep_shape"]:
+            return rect
+        return mapping.fitted(rect, self.tablet_ratio)
+
+    def fit_window(self):
+        """Makes the program's window narrower or lower, so that the space for the page
+        has the tablet's shape and the tablet shows exactly what the window shows."""
+        profile = self.settings.profile
+        if not (self.settings.fit_window and profile["kind"] == "window" and profile["fill"]
+                and profile["keep_shape"]):
+            return
+        window = winapi.find_window(profile["exe"], profile["class"])
+        if window is None or winapi.client_rect(window.handle) is None:
+            return
+        for attempt in range(2):        # leaving full size can change more than the size
+            client = winapi.client_rect(window.handle)
+            space = mapping.between_edges(client, Rect(*profile["rect"]), profile["client"])
+            if space.width < 40 or space.height < 40:
+                return
+            wanted = mapping.fitted(space, self.tablet_ratio)
+            narrower, lower = space.width - wanted.width, space.height - wanted.height
+            if narrower <= 2 and lower <= 2:
+                return
+            if winapi.unmaximise(window.handle):
+                continue
+            winapi.resize_client(window.handle, client.width - narrower, client.height - lower)
+            return
 
     def find_window_target(self):
         """Like find_target(), but the whole program with its menus and tools."""
@@ -176,6 +220,9 @@ class Bridge:
             return "paused", "Press Start drawing on the PC"
         if self.problem:
             return "blocked", self.problem
+        if (self._override is None and self.showing == "page"
+                and self.settings.profile["kind"] == "screen"):
+            return "drawing", NOT_MARKED
         return "drawing", ""
 
     def area(self, hello):
@@ -193,6 +240,7 @@ class Bridge:
 
     def connected(self, hello):
         self.last_disconnect = ""
+        self._tablet = (hello.width, hello.height)
         self.showing = "page"
         self.pictures, self.picture_cost = 0, (0.0, 0)
         self.injector.presses = self.injector.releases = self.injector.errors = 0

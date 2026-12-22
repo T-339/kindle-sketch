@@ -2,7 +2,7 @@
 
 import tkinter as tk
 
-from .mapping import Rect
+from .mapping import Rect, fitted, snapped
 
 EDGE = 14
 SMALLEST = 40
@@ -11,8 +11,10 @@ SMALLEST = 40
 class AreaOverlay:
     """Drag to mark a rectangle, drag its edges or middle to adjust, then Save."""
 
-    def __init__(self, root, desktop, start, done):
-        self.desktop, self.rect, self.done = desktop, start, done
+    def __init__(self, root, desktop, start, done, text, ratio=None):
+        """With ratio (width / height) the box always keeps those proportions."""
+        self.desktop, self.done, self.ratio = desktop, done, ratio
+        self.rect = fitted(start, ratio) if ratio else start
         self.mode = None
         self.top = tk.Toplevel(root)
         self.top.withdraw()
@@ -29,8 +31,7 @@ class AreaOverlay:
         # Owned by the overlay, so Windows keeps it in front when the overlay is clicked.
         self.bar.transient(self.top)
         self.bar.attributes("-topmost", True)
-        tk.Label(self.bar, text="Drag a box around the page in your drawing program.\n"
-                 "Drag its edges to adjust it.", bg="#1d2530", fg="#e8edf2", justify="left",
+        tk.Label(self.bar, text=text, bg="#1d2530", fg="#e8edf2", justify="left",
                  font=("Segoe UI", 11), padx=14, pady=10).pack(side="left")
         for label, command, colour in (("Save area", self.save, "#2f9e78"),
                                        ("Cancel", self.cancel, "#465364")):
@@ -67,6 +68,9 @@ class AreaOverlay:
         y = min(d.bottom, max(d.top, event.y_root))
         if self.mode == "new":
             self.rect = Rect(min(x0, x), min(y0, y), abs(x - x0), abs(y - y0))
+            if self.ratio:
+                sides = ("l" if x < x0 else "r") + ("t" if y < y0 else "b")
+                self.rect = snapped(self.rect, sides, self.ratio, d)
         elif self.mode == "move":
             dx = min(d.right - r.right, max(d.left - r.left, x - x0))
             dy = min(d.bottom - r.bottom, max(d.top - r.top, y - y0))
@@ -82,6 +86,8 @@ class AreaOverlay:
             if "b" in self.mode:
                 bottom = max(y, top + SMALLEST)
             self.rect = Rect(left, top, right - left, bottom - top)
+            if self.ratio:
+                self.rect = snapped(self.rect, self.mode, self.ratio, d)
         self.draw()
 
     def drop(self, event):

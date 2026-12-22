@@ -24,6 +24,41 @@ class Rect(namedtuple("Rect", "left top width height")):
         return Rect(left, top, max(0, right - left), max(0, bottom - top))
 
 
+def fitted(rect, ratio):
+    """The largest centred part of rect that is ratio times as wide as it is high."""
+    width = min(rect.width, round(rect.height * ratio))
+    height = min(rect.height, round(rect.width / ratio))
+    return Rect(rect.left + (rect.width - width) // 2, rect.top + (rect.height - height) // 2,
+                width, height)
+
+
+def snapped(rect, sides, ratio, desktop):
+    """rect with the given proportions. The sides that are not being dragged stay put."""
+    width, height = rect.width, rect.height
+    if sides in ("l", "r"):
+        height = width / ratio
+    elif sides in ("t", "b"):
+        width = height * ratio
+    else:
+        width, height = max(width, height * ratio), max(height, width / ratio)
+    room_x = rect.right - desktop.left if "l" in sides else desktop.right - rect.left
+    room_y = rect.bottom - desktop.top if "t" in sides else desktop.bottom - rect.top
+    scale = min(1.0, room_x / max(1, width), room_y / max(1, height))
+    width, height = round(width * scale), round(height * scale)
+    return Rect(rect.right - width if "l" in sides else rect.left,
+                rect.bottom - height if "t" in sides else rect.top, width, height)
+
+
+def between_edges(client, marked, marked_client):
+    """Where a marked area is after the window changed size: as far from every edge as before.
+
+    marked is measured from the corner of the window, marked_client is (width, height) then.
+    """
+    return Rect(client.left + marked.left, client.top + marked.top,
+                client.width - (marked_client[0] - marked.width),
+                client.height - (marked_client[1] - marked.height))
+
+
 def active_part(tablet_width, tablet_height, target, keep_shape):
     """The part of the tablet in use, as (left, top, right, bottom) in 0..1.
 

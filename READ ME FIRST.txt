@@ -47,9 +47,16 @@ PART 3: DRAW IN A WINDOWS PROGRAM
 7. Open the Test page, press Start drawing, and draw on the tablet. Every
    stroke should have its own colour, and none should be joined.
 8. Now a real program: open Paint (or Krita, or PhotoCraft) with a blank page.
-   On the Set up page press "Set up a drawing program...", pick it, drag the box
-   over the page, press Save area, and give it a name.
+   On the Set up page press "Set up a drawing program..." and pick it. Drag the
+   box over ALL the space where the page can appear, right up to the toolbars
+   and scroll bars, not only the page. Press Save area and give it a name.
 9. Press Start drawing and draw on the tablet. Press Stop when you are done.
+
+   Drawing Bridge makes the program's window a little narrower or lower, so that
+   this space has the shape of the tablet. The tablet then shows exactly what
+   the window shows, also when you zoom in, scroll, move or resize it. If you
+   do not want that, take the tick away on the Set up page.
+   If Drawing Bridge is in the way it minimises itself. It is on the taskbar.
 
 Updating? Close Drawing Bridge on the PC first, then start the new one. Your
 settings are kept. Update the tablet app as well: the picture needs both.
@@ -64,6 +71,8 @@ While drawing is started, the tablet shows a live picture of the PC.
 * Or HOLD it with your other hand: it works the other way for as long as you
   hold it. In Move, put the cursor in the right place, hold the button, and the
   pen starts right there. Let go and it stops. This also drags sliders.
+* "No drawing area marked yet" means that the tablet covers the whole screen, so
+  everything is small. Do step 8 of Part 3. Tap the message to read more.
 * The small button below it chooses what you see: the page or the whole
   program. Move and Draw each remember their own choice.
 * The three lines open the connection panel. There you can also put the buttons

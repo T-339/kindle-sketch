@@ -319,7 +319,7 @@ public class ScreensTest {
             if (line.startsWith("HELLO")) {
                 lines.add(line);
                 s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture\n"
-                        + "AREA 0.00000 0.00000 1.00000 1.00000\nSTATE drawing -\n").getBytes());
+                        + "AREA 0.00000 0.00000 1.00000 1.00000\nSTATE drawing No+drawing+area+marked+yet\n").getBytes());
                 while ((line = in.readLine()) != null) {
                     if (line.startsWith("P")) {
                         s.getOutputStream().write(("A " + line.split(" ")[1] + "\n").getBytes());
@@ -383,6 +383,26 @@ public class ScreensTest {
         }
     }
 
+    private static android.widget.TextView textView(View v, String text) {
+        if (v instanceof android.widget.TextView && v.isShown()
+                && ((android.widget.TextView) v).getText().toString().equals(text)) {
+            return (android.widget.TextView) v;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            for (int i = 0; i < ((android.view.ViewGroup) v).getChildCount(); i++) {
+                android.widget.TextView t = textView(((android.view.ViewGroup) v).getChildAt(i), text);
+                if (t != null) {
+                    return t;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int textViews(View v, String text) {
+        return textView(v, text) == null ? 0 : 1;
+    }
+
     private static void fingers(Activity a, int action, int count, float x0, float y0, float x1, float y1) {
         clock += 20;
         MotionEvent e = two(gestureStart, clock, action, count, x0, y0, x1, y1);
@@ -406,6 +426,13 @@ public class ScreensTest {
         }
         Bitmap b = look(a, "live");
         assertEquals("picture", 0xFFFF0000, b.getPixel(900, 600));
+        assertEquals("the remark covers the corner of the picture", 1,
+                textViews(a.getWindow().getDecorView(), "No drawing area marked yet"));
+        textView(a.getWindow().getDecorView(), "No drawing area marked yet").performClick();
+        look(a, "live-remark");
+        press(a, "Connection");
+        assertEquals("once read it goes away", 0,
+                textViews(a.getWindow().getDecorView(), "No drawing area marked yet"));
         assertTrue("corner", Color.blue(b.getPixel(100, 20)) > 240 && Color.red(b.getPixel(100, 20)) < 10);
         assertTrue(pc.lines.get(0), pc.lines.get(0).contains(" 1196 800 "));
         pc.kinds();

@@ -31,7 +31,7 @@ Free text is percent-encoded.
 | `WELCOME 1 <pcName>` | Accepted |
 | `CAN <token> move picture` | This PC knows `H`, `K`, `V` and the picture. The tablet must not use them without it |
 | `REFUSE <reason>` | Not accepted, then closed |
-| `STATE <pending\|paused\|drawing\|blocked> <detail>` | What touches do now |
+| `STATE <pending\|paused\|drawing\|blocked> <detail>` | What touches do now. With `drawing`, the detail is a remark that can be shown |
 | `AREA <left> <top> <right> <bottom>` | Part of the tablet that is in use, 0..1 |
 | `A <seq>` | Answer to heartbeat `seq` (gives the round-trip time) |
 

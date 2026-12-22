@@ -50,6 +50,7 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
     private BridgeClient client;
     private TabletSurface surface;
     private TextView pill, message;
+    private String readRemark = "";
     private LinearLayout panel;
     private EditText address;
     private TextView find;
@@ -372,9 +373,15 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
             if (state.equals("drawing")) {
                 color = Theme.ACCENT;
                 shortText = "Drawing on " + client.pcName();
+                if (!client.detail().isEmpty()) {
+                    color = Theme.WARN;
+                    shortText = client.detail();
+                }
                 longText = "Connected to " + client.pcName() + "."
                         + (client.canMove() ? "" : "\nThis PC has an older Drawing Bridge. Update it to get "
                                 + "the live picture and the Move button.")
+                        + (client.detail().isEmpty() ? "" : "\n" + client.detail() + ": you see the whole screen. "
+                                + "To fill the tablet with your page, press Set up a drawing program... on the PC.")
                         + (client.roundTripMs() >= 0 ? "\nDelay there and back: " + client.roundTripMs() + " ms" : "");
             } else {
                 shortText = client.detail().isEmpty() ? "Connected" : client.detail();
@@ -398,8 +405,15 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         panel.setVisibility(panelOpen ? View.VISIBLE : View.GONE);
         bar.setVisibility(client.canMove() ? View.VISIBLE : View.INVISIBLE);
         // While all is well the page is left alone; the menu button opens the panel.
+        // So does a remark from the PC, until it has been read.
+        String remark = link == Link.CONNECTED && state.equals("drawing") ? client.detail() : "";
+        if (link != Link.CONNECTED) {
+            readRemark = "";
+        } else if (panelOpen && !remark.isEmpty()) {
+            readRemark = remark;
+        }
         pill.setVisibility(link == Link.CONNECTED && state.equals("drawing") && client.canMove()
-                ? View.GONE : View.VISIBLE);
+                && (remark.isEmpty() || remark.equals(readRemark)) ? View.GONE : View.VISIBLE);
         if (link != Link.CONNECTED) {
             surface.noPicture();
         }

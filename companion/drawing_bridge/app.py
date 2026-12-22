@@ -173,6 +173,10 @@ class App:
         ttk.Checkbutton(options, text="Show a live picture on the tablet (while drawing is started)",
                         variable=self.live, command=self.change_live).grid(
                             row=2, column=0, columnspan=6, sticky="w", pady=4)
+        self.fit = tk.BooleanVar(value=self.settings.fit_window)
+        self.fit_box = ttk.Checkbutton(
+            options, text="Fit the program's window to the tablet when I press Start drawing",
+            variable=self.fit, command=self.change_fit)
         self.monitor_label = ttk.Label(options, text="Monitor")
         self.monitor_box = ttk.Combobox(options, state="readonly", width=26, font=("Segoe UI", 11))
         self.monitor_box.bind("<<ComboboxSelected>>", self.change_monitor)
@@ -334,9 +338,16 @@ class App:
         if problem:
             messagebox.showwarning(APP_NAME, problem + ".", parent=self.root)
             return
+        if self.bridge._override is None:
+            self.bridge.fit_window()
         self.bridge.start_drawing()
         if handle:
             winapi.bring_to_front(handle)
+            target = self.bridge.find_target()[0]
+            ours = Rect(self.root.winfo_rootx(), self.root.winfo_rooty(),
+                        self.root.winfo_width(), self.root.winfo_height())
+            if target and target.intersect(ours).width and target.intersect(ours).height:
+                self.root.iconify()         # it would be in the way of the page
         self.update_status()
 
     # ----- profiles -----
@@ -349,7 +360,8 @@ class App:
         self.keep.set(profile["keep_shape"])
         self.delete_button.configure(
             state="disabled" if s.current == store.WHOLE_SCREEN else "normal")
-        for widget in (self.monitor_label, self.monitor_box, self.nudge_label, self.nudge_buttons):
+        for widget in (self.monitor_label, self.monitor_box, self.nudge_label, self.nudge_buttons,
+                       self.fit_box):
             widget.grid_forget()
         if profile["kind"] == "screen":
             screens = winapi.monitors()
@@ -360,16 +372,22 @@ class App:
                 self.monitor_box.current(profile["monitor"])
             self.monitor_label.grid(row=1, column=0, sticky="w", pady=4)
             self.monitor_box.grid(row=1, column=1, sticky="w", padx=10)
-            text = "The tablet covers one whole monitor."
+            text = ("The tablet covers one whole monitor, so everything on it is small. To make your "
+                    "page fill the tablet, press \"Set up a drawing program...\".")
         else:
             self.nudge_label.grid(row=1, column=0, sticky="w", pady=4)
             self.nudge_buttons.grid(row=1, column=1, sticky="w", padx=10)
             self.nudge_value.configure(text="%+d, %+d pixels" % tuple(profile["nudge"]))
             size = "%d x %d pixels" % tuple(profile["rect"][2:])
-            text = ("An area of %s inside %s. It follows the window when you move it. Mark it "
-                    "again after resizing the window or zooming the page." % (size, profile["exe"])
-                    if profile["kind"] == "window" else
-                    "A fixed area of the screen, %s." % size)
+            if profile["kind"] == "area":
+                text = "A fixed area of the screen, %s." % size
+            elif profile["fill"]:
+                self.fit_box.grid(row=3, column=0, columnspan=6, sticky="w", pady=4)
+                text = ("The space for the page in %s. The tablet shows what the window shows, also "
+                        "after zooming, scrolling, moving or resizing it." % profile["exe"])
+            else:
+                text = ("An area of %s inside %s, marked with an older version. Set it up again and it "
+                        "will fill the tablet and follow the window's size." % (size, profile["exe"]))
         self.where.configure(text=text)
 
     def _changed(self):
@@ -398,6 +416,10 @@ class App:
         self.settings.live_picture = self.live.get()
         self.settings.save()
 
+    def change_fit(self):
+        self.settings.fit_window = self.fit.get()
+        self.settings.save()
+
     def change_monitor(self, event=None):
         self.settings.profile["monitor"] = self.monitor_box.current()
         self._changed()
@@ -412,7 +434,7 @@ class App:
 
     def pick_window(self):
         self.choose_window("Choose the drawing program", "Open a picture or a new page in it first.",
-                           "Next: mark the page", self.mark_area)
+                           "Next: mark the drawing space", self.mark_area)
 
     def choose_window(self, title, advice, button, chosen):
         found = winapi.windows()
@@ -450,6 +472,8 @@ class App:
             self.bridge.stop_drawing()
         if window:
             winapi.bring_to_front(window.handle)
+            if self.settings.fit_window:
+                winapi.unmaximise(window.handle)    # its edges change, so do that before marking
         self.root.iconify()
         # Give Windows time to redraw the drawing program before covering it.
         self.root.after(500, lambda: self._open_overlay(window))
@@ -467,8 +491,15 @@ class App:
         base = client or screens[0]
         guess = Rect(base.left + base.width // 5, base.top + base.height // 5,
                      base.width * 3 // 5, base.height * 3 // 5)
+        if window:
+            text = ("Drag a box over ALL the space where your page can appear, right up to the\n"
+                    "toolbars and scroll bars, not only the page. Drag its edges to adjust it.")
+        else:
+            text = ("Drag a box over the part of the screen to draw in. It keeps the\n"
+                    "shape of the tablet. Drag its edges to adjust it.")
         self.overlay = AreaOverlay(self.root, desktop, guess,
-                                   lambda rect: self._area_marked(window, client, rect))
+                                   lambda rect: self._area_marked(window, client, rect),
+                                   text, None if window else self.bridge.tablet_ratio)
 
     def _area_marked(self, window, client, rect):
         self.overlay = None
@@ -477,6 +508,7 @@ class App:
         if rect is None:
             return
         profile = store.new_profile("window" if window else "area")
+        profile["fill"] = True
         suggestion = "Screen area"
         if window:
             rect = rect.moved(-client.left, -client.top)

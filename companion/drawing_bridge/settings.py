@@ -26,9 +26,11 @@ def new_profile(kind="screen"):
     kind "area":   a fixed rectangle on the desktop.
     kind "window": a rectangle measured from the corner of a program's window,
                    so it follows the window when it is moved.
+    "fill": the rectangle also follows the size of the window ("client" is the
+    size it was marked in), and as much of it as has the tablet's shape is used.
     """
     return {"kind": kind, "monitor": 0, "rect": None, "exe": "", "class": "",
-            "client": None, "keep_shape": True, "nudge": [0, 0]}
+            "client": None, "fill": False, "keep_shape": True, "nudge": [0, 0]}
 
 
 def _good_profile(p):
@@ -46,6 +48,7 @@ def _good_profile(p):
             return None
     if clean["client"] is not None and not numbers(clean["client"], 2):
         return None
+    clean["fill"] = clean["fill"] is True and (clean["kind"] == "area" or bool(clean["client"]))
     return clean
 
 
@@ -56,6 +59,7 @@ class Settings:
         self.current = WHOLE_SCREEN
         self.allowed = {}          # device id -> name
         self.live_picture = True
+        self.fit_window = True     # shape the program's window like the tablet
         self.open_on_plug = False
         self.program = None        # see launcher.describe_window
         self.usb_tablet = None     # {"id", "name"} of the tablet on the USB cable
@@ -79,6 +83,7 @@ class Settings:
                 self.usb_tablet = {"id": tablet["id"], "name": str(tablet.get("name", ""))}
             self.open_on_plug = data.get("open_on_plug") is True
             self.live_picture = data.get("live_picture") is not False
+            self.fit_window = data.get("fit_window") is not False
         except FileNotFoundError:
             pass
         except (ValueError, AttributeError, OSError):
@@ -90,7 +95,8 @@ class Settings:
     def save(self):
         data = {"profiles": self.profiles, "current": self.current, "allowed": self.allowed,
                 "open_on_plug": self.open_on_plug, "program": self.program,
-                "usb_tablet": self.usb_tablet, "live_picture": self.live_picture}
+                "usb_tablet": self.usb_tablet, "live_picture": self.live_picture,
+                "fit_window": self.fit_window}
         temporary = self.path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)

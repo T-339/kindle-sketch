@@ -3,6 +3,7 @@
 import ctypes
 import os
 import sys
+import time
 from collections import namedtuple
 from contextlib import contextmanager
 
@@ -50,6 +51,9 @@ if IS_WINDOWS:
     _declare(user32.IsWindow, w.BOOL, w.HWND)
     _declare(user32.IsWindowVisible, w.BOOL, w.HWND)
     _declare(user32.IsIconic, w.BOOL, w.HWND)
+    _declare(user32.IsZoomed, w.BOOL, w.HWND)
+    _declare(user32.SetWindowPos, w.BOOL, w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+             ctypes.c_int, w.UINT)
     _declare(user32.GetWindowTextW, ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int)
     _declare(user32.GetClassNameW, ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int)
     _declare(user32.GetClientRect, w.BOOL, w.HWND, ctypes.POINTER(w.RECT))
@@ -352,6 +356,45 @@ def bring_to_front(handle):
         if user32.IsIconic(handle):
             user32.ShowWindow(handle, 9)
         user32.SetForegroundWindow(handle)
+
+
+def _place(handle, rect):
+    # Keeps the order of the windows, does not activate, and does not wait for a busy program.
+    user32.SetWindowPos(handle, None, *rect, 0x0004 | 0x0010 | 0x4000)
+    end, last = time.monotonic() + 0.6, None
+    while time.monotonic() < end:           # until it has settled
+        time.sleep(0.1)
+        now = client_rect(handle)
+        if now == last:
+            break
+        last = now
+
+
+def unmaximise(handle):
+    """Turns a full-size window into an ordinary one in the same place. False if it was one."""
+    if not IS_WINDOWS or not user32.IsZoomed(handle):
+        return False
+    bounds = _visible_bounds(handle)
+    user32.ShowWindow(handle, 9)
+    end = time.monotonic() + 0.6
+    while user32.IsZoomed(handle) and time.monotonic() < end:
+        time.sleep(0.02)
+    if user32.IsZoomed(handle) or bounds is None:
+        return False
+    screen = max(monitors(), key=lambda m: m.intersect(bounds).width * m.intersect(bounds).height)
+    _place(handle, bounds.intersect(screen))
+    return True
+
+
+def resize_client(handle, width, height):
+    """Changes the size of a window by the size of its inside. Its corner stays where it is."""
+    if not IS_WINDOWS:
+        return
+    client, rect = client_rect(handle), w.RECT()
+    if client is None or not user32.GetWindowRect(handle, ctypes.byref(rect)):
+        return
+    _place(handle, Rect(rect.left, rect.top, rect.right - rect.left - client.width + width,
+                        rect.bottom - rect.top - client.height + height))
 
 
 @contextmanager
