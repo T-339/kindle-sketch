@@ -10,6 +10,8 @@ PART 1: PUT THE APP ON THE TABLET
 2. Copy Sketchbook.apk to the tablet with the USB cable (the Download folder).
 3. On the tablet open File Manager, go to Download and tap Sketchbook.apk.
 4. Tap Install, then Open.
+5. The first time, Android shows a blue message about leaving full screen.
+   Tap OK on it. Nothing else works until you do.
 
 Your old Sketchpad app stays installed. The new one is called Sketchbook.
 
