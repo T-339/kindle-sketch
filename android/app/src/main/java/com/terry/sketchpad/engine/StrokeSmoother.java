@@ -11,29 +11,35 @@ public final class StrokeSmoother {
     }
 
     private final float minDistance;
-    private float lastX, lastY;     // newest sample
+    private float follow = 1f;      // share of the way to the finger covered per sample
+    private float penX, penY;       // follows the finger, steadied
+    private float lastX, lastY;     // newest point used
     private float midX, midY;       // where the drawn line ends so far
     private boolean moved;
 
-    /** @param minDistance samples closer together than this are finger jitter */
+    /** @param minDistance points closer together than this are finger jitter */
     public StrokeSmoother(float minDistance) {
         this.minDistance = minDistance;
     }
 
-    public void begin(float x, float y) {
-        lastX = midX = x;
-        lastY = midY = y;
+    /** @param steadiness 0 follows the finger exactly; 1 irons out the most wobble */
+    public void begin(float x, float y, float steadiness) {
+        follow = 1f - 0.88f * steadiness;
+        penX = lastX = midX = x;
+        penY = lastY = midY = y;
         moved = false;
     }
 
     public void add(float x, float y, Sink sink) {
-        float dx = x - lastX, dy = y - lastY;
+        penX += (x - penX) * follow;
+        penY += (y - penY) * follow;
+        float dx = penX - lastX, dy = penY - lastY;
         if (dx * dx + dy * dy < minDistance * minDistance) {
             return;
         }
-        emit(lastX, lastY, (lastX + x) / 2, (lastY + y) / 2, sink);
-        lastX = x;
-        lastY = y;
+        emit(lastX, lastY, (lastX + penX) / 2, (lastY + penY) / 2, sink);
+        lastX = penX;
+        lastY = penY;
     }
 
     /** Draws the rest of the line, up to where the finger was lifted. */
@@ -41,8 +47,8 @@ public final class StrokeSmoother {
         if (moved || x != midX || y != midY) {
             emit(lastX, lastY, x, y, sink);
         }
-        lastX = x;
-        lastY = y;
+        lastX = penX = x;
+        lastY = penY = y;
     }
 
     private void emit(float cx, float cy, float x, float y, Sink sink) {
@@ -51,6 +57,8 @@ public final class StrokeSmoother {
         midY = y;
         moved = true;
     }
+
+    public boolean moved() { return moved; }
 
     /** The part not drawn yet runs from here to lastX, lastY. */
     public float midX() { return midX; }

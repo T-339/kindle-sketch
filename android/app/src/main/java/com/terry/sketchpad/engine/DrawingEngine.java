@@ -1,64 +1,99 @@
 package com.terry.sketchpad.engine;
 
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
-import android.graphics.RectF;
 
-/** Draws strokes into the active layer. Knows nothing about views or touch. */
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Draws strokes and manages layers. Knows nothing about views or touch.
+ *
+ * A stroke is painted at full strength on a separate sheet and shown over its
+ * layer. When it is finished the sheet is blended into the layer once, so a
+ * see-through stroke does not get darker where it crosses itself.
+ */
 public final class DrawingEngine implements StrokeSmoother.Sink {
-    private static final int UNDO_BYTES = 16 * 1024 * 1024;
+    private static final int TILE = UndoHistory.TILE;
 
-    public final Brush brush = new Brush();
+    public final BrushBox brushes;
+    private final StrokeSmoother smoother = new StrokeSmoother(0.8f);
+    private final StrokePainter painter = new StrokePainter();
+    private final PorterDuffXfermode rubOut = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
+    private final Paint blend = new Paint();
+    private final Paint paper = new Paint();
+    private final Paint wipe = new Paint();
+    private final Rect dirty = new Rect();      // changed by the current call
+    private final Rect piece = new Rect();
+    private final int maxLayers;
+    private final int undoBytes;
+
     private Document document;
     private UndoHistory history;
-    private final StrokeSmoother smoother = new StrokeSmoother(0.8f);
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Canvas canvas = new Canvas();
-    private final Path path = new Path();
-    private final RectF bounds = new RectF();
-    private final Rect dirty = new Rect();      // changed by the current call
+    private Bitmap sheet;                       // the stroke in progress; otherwise empty
+    private Canvas sheetCanvas;
+    private boolean[] touched;                  // squares of the sheet that were painted on
+    private int columns;
+    private Brush brush;                        // of the stroke in progress
     private boolean drawing;
     private int changes;
 
-    public DrawingEngine(Document document) {
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setStrokeJoin(Paint.Join.ROUND);
+    public DrawingEngine(Document document, BrushBox brushes) {
+        this(document, brushes, Runtime.getRuntime().maxMemory());
+    }
+
+    /** @param memory how much the app may use, which decides how many layers fit */
+    DrawingEngine(Document document, BrushBox brushes, long memory) {
+        this.brushes = brushes;
+        wipe.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+        long page = document.width * document.height * 4L;
+        // Half for layers, less the sheet and a copy being saved. The rest is for undo and slack.
+        maxLayers = (int) Math.max(3, Math.min(12, (memory / 2 - 2 * page) / page));
+        undoBytes = (int) Math.min(24L << 20, memory / 6);
         setDocument(document);
     }
 
     public void setDocument(Document document) {
         this.document = document;
-        history = new UndoHistory(UNDO_BYTES);
+        history = new UndoHistory(undoBytes);
         drawing = false;
+        sheet = document.sheet();
+        sheetCanvas = new Canvas(sheet);
+        columns = (document.width + TILE - 1) / TILE;
+        touched = new boolean[columns * ((document.height + TILE - 1) / TILE)];
     }
 
     public Document document() { return document; }
     public boolean isDrawing() { return drawing; }
     public boolean canUndo() { return history.canUndo(); }
     public boolean canRedo() { return history.canRedo(); }
+    public int maxLayers() { return Math.max(maxLayers, document.layers.size()); }
     /** Rises with every change; used to know whether saving is needed. */
     public int changes() { return changes; }
 
-    /** All drawing methods return the canvas area that needs to be redrawn. */
+    // ----- strokes; each method returns the page area to redraw -----
+
+    /** Does nothing if the active layer is hidden: ask isDrawing() afterwards. */
     public Rect begin(float x, float y) {
         if (drawing) {
-            finish(smoother.lastX(), smoother.lastY());
+            finishEarly();
         }
-        Layer layer = document.activeLayer();
-        canvas.setBitmap(layer.bitmap);
-        history.begin(layer);
-        paint.setStrokeWidth(brush.size());
-        paint.setColor(brush.color);
-        paint.setXfermode(brush.eraser ? new PorterDuffXfermode(PorterDuff.Mode.CLEAR) : null);
-        drawing = true;
-        smoother.begin(x, y);
         dirty.setEmpty();
-        curve(x, y, x, y, x + 0.01f, y);        // a dot, in case the finger does not move
+        Layer layer = document.activeLayer();
+        if (!layer.visible) {
+            return dirty;
+        }
+        brush = brushes.current().copy();       // changing settings must not affect this stroke
+        history.begin(layer);
+        drawing = true;
+        smoother.begin(x, y, brush.steadiness());
+        painter.begin(sheetCanvas, brush, brushes.color(), x, y);
+        painter.bounds(x, y, x, y, x, y, piece);
+        touch(piece);
         return dirty;
     }
 
@@ -74,8 +109,12 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         dirty.setEmpty();
         if (drawing) {
             smoother.end(x, y, this);
-            history.commit();
+            if (!smoother.moved()) {
+                painter.tap(x, y);
+            }
             drawing = false;
+            putDownSheet(true);
+            history.commit();
             changes++;
         }
         return dirty;
@@ -91,52 +130,255 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         dirty.setEmpty();
         if (drawing) {
             drawing = false;
-            dirty.set(history.rollBack());
+            putDownSheet(false);
+            history.abandon();
         }
         return dirty;
     }
 
     @Override public void curve(float x0, float y0, float cx, float cy, float x1, float y1) {
-        path.rewind();
-        path.moveTo(x0, y0);
-        path.quadTo(cx, cy, x1, y1);
-        path.computeBounds(bounds, true);
-        float margin = paint.getStrokeWidth() / 2 + 2;
-        Rect area = new Rect((int) Math.floor(bounds.left - margin), (int) Math.floor(bounds.top - margin),
-                (int) Math.ceil(bounds.right + margin), (int) Math.ceil(bounds.bottom + margin));
-        history.willChange(area);
-        canvas.drawPath(path, paint);
-        dirty.union(area);
+        painter.bounds(x0, y0, cx, cy, x1, y1, piece);
+        painter.curve(x0, y0, cx, cy, x1, y1);
+        touch(piece);
     }
 
-    /**
-     * Draws the last bit of line up to the finger, straight to the screen. The
-     * smooth curve replaces it when the next sample arrives.
-     */
-    public void drawTail(Canvas screen) {
-        if (drawing && !brush.eraser) {
-            screen.drawLine(smoother.midX(), smoother.midY(), smoother.lastX(), smoother.lastY(), paint);
+    private void touch(Rect area) {
+        dirty.union(area);
+        history.willChange(area);       // done along the way, so that lifting the finger is quick
+        int right = Math.min(document.width, area.right), bottom = Math.min(document.height, area.bottom);
+        for (int y = Math.max(0, area.top) / TILE; y * TILE < bottom; y++) {
+            for (int x = Math.max(0, area.left) / TILE; x * TILE < right; x++) {
+                touched[y * columns + x] = true;
+            }
         }
     }
 
-    /** Area covered by drawTail. */
-    public void tailBounds(Rect out) {
-        float m = paint.getStrokeWidth() / 2 + 2;
-        out.set((int) Math.floor(Math.min(smoother.midX(), smoother.lastX()) - m),
-                (int) Math.floor(Math.min(smoother.midY(), smoother.lastY()) - m),
-                (int) Math.ceil(Math.max(smoother.midX(), smoother.lastX()) + m),
-                (int) Math.ceil(Math.max(smoother.midY(), smoother.lastY()) + m));
+    /** Empties the sheet, first blending it into the layer if keep is true. */
+    private void putDownSheet(boolean keep) {
+        Canvas target = keep ? new Canvas(document.activeLayer().bitmap) : null;
+        prepareBlend();
+        for (int i = 0; i < touched.length; i++) {
+            if (!touched[i]) {
+                continue;
+            }
+            touched[i] = false;
+            int left = i % columns * TILE, top = i / columns * TILE;
+            piece.set(left, top, Math.min(document.width, left + TILE), Math.min(document.height, top + TILE));
+            if (keep) {
+                target.drawBitmap(sheet, piece, piece, blend);
+            }
+            sheetCanvas.drawRect(piece, wipe);
+            dirty.union(piece);
+        }
+        blend.setXfermode(null);
     }
 
+    private void prepareBlend() {
+        blend.setAlpha(Math.round(brush.opacity() * 255));
+        blend.setXfermode(brush.tool == Brush.Tool.ERASER ? rubOut : null);
+    }
+
+    // ----- showing the page -----
+
+    /** Draws paper, layers and the stroke in progress. */
+    public void drawPage(Canvas c, boolean smooth) {
+        paper.setColor(document.paper);
+        c.drawRect(0, 0, document.width, document.height, paper);
+        blend.setFilterBitmap(smooth);
+        for (int i = 0; i < document.layers.size(); i++) {
+            Layer layer = document.layers.get(i);
+            if (!layer.visible) {
+                continue;
+            }
+            int alpha = Math.round(layer.opacity * 255);
+            if (drawing && i == document.active) {
+                drawActive(c, layer, alpha);
+            } else {
+                blend.setAlpha(alpha);
+                c.drawBitmap(layer.bitmap, 0, 0, blend);
+            }
+        }
+        blend.setFilterBitmap(false);
+    }
+
+    private void drawActive(Canvas c, Layer layer, int alpha) {
+        // Layer and stroke must be joined before the layer's own opacity applies.
+        boolean apart = alpha < 255 || brush.tool == Brush.Tool.ERASER;
+        int restore = c.save();
+        c.clipRect(0, 0, document.width, document.height);
+        if (apart) {
+            c.saveLayerAlpha(0, 0, document.width, document.height, alpha, Canvas.ALL_SAVE_FLAG);
+        }
+        blend.setAlpha(255);
+        c.drawBitmap(layer.bitmap, 0, 0, blend);
+        prepareBlend();
+        c.drawBitmap(sheet, 0, 0, blend);
+        blend.setXfermode(null);
+        if (hasTail()) {
+            painter.line(c, smoother.midX(), smoother.midY(), smoother.lastX(), smoother.lastY());
+        }
+        c.restoreToCount(restore);
+    }
+
+    /**
+     * The last bit of line up to the finger is drawn straight to the screen,
+     * and replaced by the smooth curve when the next sample arrives. Only for
+     * solid lines: on a see-through one the overlap would show.
+     */
+    private boolean hasTail() {
+        return painter.isPlainLine() && brush.opacity() > 0.99f;
+    }
+
+    /** Area of that last bit; empty if there is none. */
+    public void tailBounds(Rect out) {
+        if (drawing && hasTail()) {
+            painter.bounds(smoother.midX(), smoother.midY(), smoother.lastX(), smoother.lastY(),
+                    smoother.lastX(), smoother.lastY(), out);
+        } else {
+            out.setEmpty();
+        }
+    }
+
+    // ----- undo -----
+
     public Rect undo() {
+        finishEarly();
         return changed(history.undo());
     }
 
     public Rect redo() {
+        finishEarly();
         return changed(history.redo());
     }
 
-    /** Empties the active layer. Can be undone. */
+    private Rect changed(Rect area) {
+        if (!area.isEmpty()) {
+            changes++;
+        }
+        return area;
+    }
+
+    // ----- layers; these return false when they could not be done -----
+
+    public void selectLayer(int index) {
+        finishEarly();
+        document.active = Math.max(0, Math.min(document.layers.size() - 1, index));
+        changes++;
+    }
+
+    public boolean addLayer() {
+        finishEarly();
+        Bitmap b = document.layers.size() < maxLayers() ? newSheet() : null;
+        return b != null && insert(new Layer(b, freeName()));
+    }
+
+    public boolean duplicateLayer() {
+        finishEarly();
+        Bitmap b = document.layers.size() < maxLayers() ? newSheet() : null;
+        if (b == null) {
+            return false;
+        }
+        Layer from = document.activeLayer();
+        new Canvas(b).drawBitmap(from.bitmap, 0, 0, null);
+        Layer copy = new Layer(b, from.name.endsWith(" copy") ? from.name : from.name + " copy");
+        copy.opacity = from.opacity;
+        copy.visible = from.visible;
+        return insert(copy);
+    }
+
+    private boolean insert(Layer layer) {
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.add(document.active + 1, layer);
+        change(after, document.active + 1);
+        return true;
+    }
+
+    private String freeName() {
+        for (int n = document.layers.size() + 1; ; n++) {
+            boolean taken = false;
+            for (Layer l : document.layers) {
+                taken |= l.name.equals("Layer " + n);
+            }
+            if (!taken) {
+                return "Layer " + n;
+            }
+        }
+    }
+
+    public boolean deleteLayer() {
+        finishEarly();
+        if (document.layers.size() < 2) {
+            return false;
+        }
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.remove(document.active);
+        change(after, Math.max(0, document.active - 1));
+        return true;
+    }
+
+    /** @param by +1 moves the layer up, in front of the next one; -1 down */
+    public boolean moveLayer(int by) {
+        finishEarly();
+        int to = document.active + by;
+        if (to < 0 || to >= document.layers.size()) {
+            return false;
+        }
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.add(to, after.remove(document.active));
+        change(after, to);
+        return true;
+    }
+
+    /** Hidden layers cannot be merged down: their content would vanish unnoticed. */
+    public boolean canMergeDown() {
+        return document.active > 0 && document.activeLayer().visible
+                && document.layers.get(document.active - 1).visible;
+    }
+
+    public boolean mergeDown() {
+        finishEarly();
+        return canMergeDown() && merge(document.active - 1, document.active);
+    }
+
+    /** Joins all visible layers into one. Hidden ones stay as they are. */
+    public boolean mergeVisible() {
+        finishEarly();
+        return merge(0, document.layers.size() - 1);
+    }
+
+    private boolean merge(int from, int to) {
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        List<Layer> parts = new ArrayList<Layer>();
+        for (int i = from; i <= to; i++) {
+            if (document.layers.get(i).visible) {
+                parts.add(document.layers.get(i));
+            }
+        }
+        Bitmap b = parts.size() < 2 ? null : newSheet();
+        if (b == null) {
+            return false;
+        }
+        Canvas c = new Canvas(b);
+        Paint p = new Paint();
+        for (Layer l : parts) {
+            p.setAlpha(Math.round(l.opacity * 255));
+            c.drawBitmap(l.bitmap, 0, 0, p);
+        }
+        // A new layer, not a changed one, so that undo only has to swap the list.
+        Layer merged = new Layer(b, parts.get(0).name);
+        int at = after.indexOf(parts.get(parts.size() - 1)) - (parts.size() - 1);
+        after.removeAll(parts);
+        after.add(at, merged);
+        change(after, at);
+        return true;
+    }
+
+    private void change(List<Layer> after, int active) {
+        history.changeLayers(document, after, active);
+        changes++;
+    }
+
+    /** Empties the active layer. */
     public Rect clear() {
         finishEarly();
         Layer layer = document.activeLayer();
@@ -148,10 +390,36 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         return changed(all);
     }
 
-    private Rect changed(Rect area) {
-        if (!area.isEmpty()) {
+    /** Opacity, visibility and names are set directly and are not undo steps. */
+    public void setLayerOpacity(float opacity) {
+        document.activeLayer().opacity = Math.max(0f, Math.min(1f, opacity));
+        changes++;
+    }
+
+    public void setLayerVisible(int index, boolean visible) {
+        finishEarly();
+        document.layers.get(index).visible = visible;
+        changes++;
+    }
+
+    public void renameLayer(String name) {
+        String n = name.trim();
+        if (!n.isEmpty()) {
+            document.activeLayer().name = n.length() > 40 ? n.substring(0, 40) : n;
             changes++;
         }
-        return area;
+    }
+
+    /** Makes room by giving up old undo steps if memory is short. Null if that fails. */
+    private Bitmap newSheet() {
+        while (true) {
+            try {
+                return document.sheet();
+            } catch (OutOfMemoryError e) {
+                if (!history.dropOldest()) {
+                    return null;
+                }
+            }
+        }
     }
 }

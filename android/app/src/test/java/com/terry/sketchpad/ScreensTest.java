@@ -114,6 +114,7 @@ public class ScreensTest {
         press(a, "Colour");
         look(a, "colours");
         press(a, "Colour B3261E");
+        press(a, "Colour");                 // closes the panel, which covers part of the page
         stroke(a, 300, 500, 900, 500);
         press(a, "Size");
         look(a, "size");
@@ -174,6 +175,99 @@ public class ScreensTest {
         assertEquals(Color.WHITE, look(a, "focus").getPixel(600, 400));
     }
 
+    @Test public void brushesColoursAndLayers() throws Exception {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        look(a, "b0");
+        press(a, "Brush");
+        press(a, "Marker tool");
+        look(a, "brushes");
+        press(a, "Colour");
+        press(a, "Colour 1C4FC4");
+        look(a, "colour-panel");
+        press(a, "Colour");
+        stroke(a, 250, 150, 1100, 150);
+        press(a, "Layers");
+        press(a, "Add layer");
+        press(a, "Colour");
+        press(a, "Colour F2B705");
+        press(a, "Brush");
+        press(a, "Preset Airbrush");
+        press(a, "Brush");
+        stroke(a, 250, 300, 1100, 300);
+        press(a, "Brush");
+        press(a, "Preset Shading pencil");
+        press(a, "Brush");
+        stroke(a, 250, 450, 1100, 450);
+        press(a, "Brush");
+        press(a, "Preset Lettering");
+        press(a, "Brush");
+        stroke(a, 250, 600, 1100, 600);
+        look(a, "all-brushes");
+        press(a, "Layers");
+        look(a, "layers");
+        press(a, "Hide Layer 2");
+        Bitmap hidden = look(a, "layer-hidden");
+        assertEquals("the layer is not shown", Color.WHITE, hidden.getPixel(1000, 629));
+        press(a, "Layers");                 // close
+        Bitmap before = look(a, "hidden-before");
+        stroke(a, 700, 700, 1100, 700);
+        assertTrue("nothing drawn on a hidden layer", before.sameAs(look(a, "hidden-after")));
+        press(a, "Layers");
+        press(a, "Show Layer 2");
+        press(a, "Layers");
+        press(a, "Hide toolbar");
+        before = look(a, "full");
+        c.pause().stop().destroy();
+        waitForStorage();
+        MainActivity again = Robolectric.buildActivity(MainActivity.class).setup().get();
+        assertTrue("both layers are back", before.sameAs(look(again, "full-reopened")));
+        press(again, "Show toolbar");
+        press(again, "Layers");
+        assertNotNull(find(again.getWindow().getDecorView(), "Hide Layer 2"));
+        press(again, "Brush");
+        assertNotNull("brush settings are back", find(again.getWindow().getDecorView(), "9 px"));
+    }
+
+    @Test public void tapThatClosesAPanelLeavesNoDotButAStrokeStillDraws() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "t0");
+        press(a, "Layers");
+        touch(a, MotionEvent.ACTION_DOWN, 900, 400);
+        touch(a, MotionEvent.ACTION_MOVE, 904, 402);
+        touch(a, MotionEvent.ACTION_UP, 904, 402);
+        Bitmap b = look(a, "t1");
+        assertNull("panel closed", find(a.getWindow().getDecorView(), "Add layer"));
+        assertEquals(Color.WHITE, b.getPixel(900, 400));
+        press(a, "Layers");
+        stroke(a, 700, 400, 1000, 400);
+        assertTrue(look(a, "t2").getPixel(700, 400) != Color.WHITE);
+        touch(a, MotionEvent.ACTION_DOWN, 900, 200);
+        touch(a, MotionEvent.ACTION_UP, 900, 200);
+        assertTrue("an ordinary tap makes a dot", look(a, "t3").getPixel(900, 200) != Color.WHITE);
+    }
+
+    @Test public void pickingAColourDrawsNothing() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "p0");
+        press(a, "Colour");
+        press(a, "Colour B3261E");
+        press(a, "Colour");
+        stroke(a, 300, 200, 700, 200);
+        press(a, "Colour");
+        press(a, "Colour 1E7B34");
+        press(a, "Colour");
+        Bitmap before = look(a, "p1");
+        press(a, "Colour");
+        press(a, "Pick from page");
+        touch(a, MotionEvent.ACTION_DOWN, 600, 500);
+        touch(a, MotionEvent.ACTION_MOVE, 300, 200);
+        touch(a, MotionEvent.ACTION_UP, 300, 200);
+        assertEquals(before.getPixel(600, 500), look(a, "p2").getPixel(600, 500));
+        stroke(a, 300, 600, 700, 600);
+        assertEquals("draws in the picked colour", 0xFFB3261E, look(a, "p3").getPixel(300, 600));
+    }
+
     @Test public void otherScreensOpen() throws Exception {
         ActivityController<TabletActivity> t = Robolectric.buildActivity(TabletActivity.class).setup();
         look(t.get(), "tablet");
@@ -193,8 +287,10 @@ public class ScreensTest {
     public void everythingStartsOnKitKat() throws Exception {
         ActivityController<MainActivity> m = Robolectric.buildActivity(MainActivity.class).setup();
         stroke(m.get(), 300, 200, 700, 200);
-        for (String b : new String[]{"Undo", "Redo", "Colour", "Size", "Eraser", "Pen", "Menu",
-                "Show whole page", "Hide toolbar", "Show toolbar", "Menu", "Clear page"}) {
+        for (String b : new String[]{"Undo", "Redo", "Colour", "Size", "Eraser", "Brush", "Brush",
+                "Pencil tool", "Marker tool", "Soft brush tool", "Preset Airbrush", "Layers", "Add layer",
+                "Hide Layer 2", "Show Layer 2", "Move layer down", "Merge all layer", "Menu",
+                "Show whole page", "Hide toolbar", "Show toolbar", "Menu", "Clear layer"}) {
             press(m.get(), b);
         }
         m.pause().stop().destroy();

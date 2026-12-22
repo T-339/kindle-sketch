@@ -10,6 +10,7 @@ PART 1: PUT THE APP ON THE TABLET
 2. Copy Sketchbook.apk to the tablet with the USB cable (the Download folder).
 3. On the tablet open File Manager, go to Download and tap Sketchbook.apk.
 4. Tap Install, then Open.
+   Updating? Do the same. Do not uninstall the old one: your drawing stays.
 5. The first time, Android shows a blue message about leaving full screen.
    Tap OK on it. Nothing else works until you do.
 
@@ -19,7 +20,13 @@ Your old Sketchpad app stays installed. The new one is called Sketchbook.
 PART 2: DRAW ON THE TABLET ALONE
 
 * One finger draws. Two fingers move and zoom the page.
-* Tap Pen or Eraser a second time to change its size.
+* Tap the brush at the top a second time for all brushes: pen, pencil, marker
+  and soft brush, with size, opacity and "steady line" (smooths a shaky hand).
+  "Save this brush..." keeps your own. The eraser works the same way.
+* The circle is the colour. "Pick from page" copies a colour you already used.
+* The stacked sheets are the layers. The green one is the one you draw on, and
+  the eye hides or shows a layer. Deleting or merging can be undone.
+* Tap the page to close a panel. That tap does not draw.
 * Menu (three lines) > Save picture puts a PNG in Pictures/Sketchbook.
 * The arrow at the bottom of the toolbar hides it. The one at the left edge
   brings it back.

@@ -27,33 +27,22 @@ public final class Document {
 
     public static Document blank() {
         Document d = new Document(DEFAULT_WIDTH, DEFAULT_HEIGHT);
-        d.layers.add(new Layer(Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888),
-                "Layer 1"));
+        d.layers.add(new Layer(d.sheet(), "Layer 1"));
         return d;
+    }
+
+    /** A new empty bitmap of the page's size. */
+    public Bitmap sheet() {
+        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     }
 
     public Layer activeLayer() {
         return layers.get(active);
     }
 
-    /** Copies everything, so that saving can go on while drawing continues. */
-    public Document snapshot() {
-        Document d = new Document(width, height);
-        d.active = active;
-        d.paper = paper;
-        d.created = created;
-        for (Layer layer : layers) {
-            Layer copy = new Layer(layer.bitmap.copy(Bitmap.Config.ARGB_8888, false), layer.name);
-            copy.opacity = layer.opacity;
-            copy.visible = layer.visible;
-            d.layers.add(copy);
-        }
-        return d;
-    }
-
     /** One picture with paper and all visible layers. */
     public Bitmap flatten() {
-        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Bitmap result = sheet();
         Canvas canvas = new Canvas(result);
         canvas.drawColor(paper);
         Paint paint = new Paint();
@@ -64,5 +53,23 @@ public final class Document {
             }
         }
         return result;
+    }
+
+    /** The colour seen at a point of the page. */
+    public int colorAt(int x, int y) {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            return paper;
+        }
+        float r = Color.red(paper), g = Color.green(paper), b = Color.blue(paper);
+        for (Layer layer : layers) {
+            if (layer.visible) {
+                int c = layer.bitmap.getPixel(x, y);
+                float a = Color.alpha(c) / 255f * layer.opacity;
+                r += (Color.red(c) - r) * a;
+                g += (Color.green(c) - g) * a;
+                b += (Color.blue(c) - b) * a;
+            }
+        }
+        return Color.rgb(Math.round(r), Math.round(g), Math.round(b));
     }
 }

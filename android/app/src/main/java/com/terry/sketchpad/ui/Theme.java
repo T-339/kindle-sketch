@@ -28,8 +28,10 @@ public final class Theme {
 
     public static GradientDrawable rounded(Context c, int color, float radius) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
+        // In this order: Android 4.4 works out in setColor whether the shape is solid,
+        // and then leaves the corners unpainted if it does not know they are round.
         d.setCornerRadius(dp(c, radius));
+        d.setColor(color);
         return d;
     }
 
@@ -56,6 +58,24 @@ public final class Theme {
         t.setBackground(pressable(c, color, PRESSED));
         t.setOnClickListener(action);
         return t;
+    }
+
+    /** A small button for rows of actions inside a panel. */
+    public static TextView smallButton(Context c, String text, View.OnClickListener action) {
+        TextView t = button(c, text, PRESSED, action);
+        t.setTextSize(15);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(c, 8), dp(c, 6), dp(c, 8), dp(c, 6));
+        t.setMinimumHeight(dp(c, 44));
+        t.setSingleLine();
+        t.setBackground(pressable(c, PRESSED, ACCENT));
+        return t;
+    }
+
+    /** Greys out a button that would do nothing now. */
+    public static void setUsable(View v, boolean usable) {
+        v.setEnabled(usable);
+        v.setAlpha(usable ? 1f : 0.35f);
     }
 
     /** Hides the status and navigation bars; a swipe from the edge shows them for a moment. */

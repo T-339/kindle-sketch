@@ -1,26 +1,38 @@
 package com.terry.sketchpad;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
+import com.terry.sketchpad.engine.Brush;
+import com.terry.sketchpad.engine.BrushBox;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
 import com.terry.sketchpad.storage.DocumentStore;
 import com.terry.sketchpad.storage.PictureExporter;
+import com.terry.sketchpad.ui.BrushPanel;
+import com.terry.sketchpad.ui.ColorPanel;
 import com.terry.sketchpad.ui.IconButton;
 import com.terry.sketchpad.ui.IconButton.Icon;
+import com.terry.sketchpad.ui.LayerPanel;
 import com.terry.sketchpad.ui.Panels;
 import com.terry.sketchpad.ui.SketchView;
 import com.terry.sketchpad.ui.Theme;
@@ -34,6 +46,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity implements SketchView.Listener {
     private static final String TAG = "Sketchbook";
     private static final long AUTOSAVE_AFTER_MS = 2500;
+    private static final int BUTTONS = 10;
 
     /** One queue for the whole app, so two saves can never overlap. */
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
@@ -52,7 +65,10 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private View showHandle;
     private View panel;
     private Icon panelOwner;
-    private IconButton pen, eraser, size, color, undo, redo;
+    private BrushPanel brushPanel;
+    private LayerPanel layerPanel;
+    private IconButton brush, eraser, size, color, undo, redo;
+    private boolean colorUsed;
     private File file;
     private int savedChanges;
 
@@ -60,8 +76,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         file = new File(getFilesDir(), "current.sketch");
-        engine = new DrawingEngine(open());
-        restoreBrush();
+        engine = new DrawingEngine(open(), restoreBrushes());
 
         root = new FrameLayout(this);
         page = new SketchView(this, engine, this);
@@ -101,10 +116,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         toolbar.setOrientation(LinearLayout.VERTICAL);
         toolbar.setBackground(Theme.rounded(this, 0xF01B2129, 14));
         toolbar.setClickable(true);
-        pen = add(Icon.PEN, "Pen");
+        brush = add(Icon.PEN, "Brush");
         eraser = add(Icon.ERASER, "Eraser");
         size = add(Icon.SIZE, "Size");
         color = add(Icon.COLOR, "Colour");
+        add(Icon.LAYERS, "Layers");
         undo = add(Icon.UNDO, "Undo");
         redo = add(Icon.REDO, "Redo");
         add(Icon.FIT, "Show whole page");
@@ -132,7 +148,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         });
         int height = Math.min(getResources().getDisplayMetrics().heightPixels,
                 getResources().getDisplayMetrics().widthPixels);
-        int side = Math.min(Theme.dp(this, 64), (height - Theme.dp(this, 16)) / 9);
+        int side = Math.min(Theme.dp(this, 64), (height - Theme.dp(this, 16)) / BUTTONS);
         toolbar.addView(b, new LinearLayout.LayoutParams(side, side));
         return b;
     }
@@ -143,28 +159,31 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         closePanel();
         switch (icon) {
             case PEN:
-            case ERASER:
-                boolean erase = icon == Icon.ERASER;
-                if (engine.brush.eraser == erase && !wasOpen) {
-                    openPanel(icon, sizePanel());       // second press on the same tool
+                if (!engine.brushes.erasing() && !wasOpen) {
+                    openPanel(icon, brushPanel());      // second press on the same tool
                 }
-                engine.brush.eraser = erase;
+                engine.brushes.choose(engine.brushes.paintTool());
+                break;
+            case ERASER:
+                boolean already = engine.brushes.erasing();
+                engine.brushes.choose(Brush.Tool.ERASER);
+                if (already && !wasOpen) {
+                    openPanel(icon, brushPanel());
+                }
                 break;
             case SIZE:
                 if (!wasOpen) {
-                    openPanel(icon, sizePanel());
+                    openPanel(icon, brushPanel());
                 }
                 break;
             case COLOR:
                 if (!wasOpen) {
-                    openPanel(icon, Panels.colors(this, engine.brush.color, new Panels.OnColor() {
-                        @Override public void onColor(int chosen) {
-                            engine.brush.color = chosen;
-                            engine.brush.eraser = false;
-                            closePanel();
-                            updateButtons();
-                        }
-                    }));
+                    openPanel(icon, colorPanel());
+                }
+                break;
+            case LAYERS:
+                if (!wasOpen) {
+                    openPanel(icon, layerPanel());
                 }
                 break;
             case UNDO:
@@ -192,13 +211,108 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         updateButtons();
     }
 
-    private View sizePanel() {
-        return Panels.size(this, engine.brush, page.zoom(), new Panels.OnSize() {
-            @Override public void onSize(float chosen) {
-                engine.brush.setSize(chosen);
+    private View brushPanel() {
+        brushPanel = new BrushPanel(this, engine.brushes, page.zoom(), new BrushPanel.Listener() {
+            @Override public void onBrushChanged() {
                 updateButtons();
             }
+
+            @Override public void onSavePreset() {
+                askName("Name for this brush", engine.brushes.current().tool.label, new OnName() {
+                    @Override public void onName(String name) {
+                        if (!engine.brushes.addPreset(name)) {
+                            toast("There are too many brushes. Delete one of your own first.");
+                        }
+                        brushPanel.rebuild();
+                        saveBrushes();
+                    }
+                });
+            }
+
+            @Override public void onDeletePreset(final BrushBox.Preset preset) {
+                new AlertDialog.Builder(MainActivity.this).setMessage("Delete \"" + preset.name + "\"?")
+                        .setNegativeButton("Keep", null)
+                        .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                engine.brushes.deletePreset(preset);
+                                brushPanel.rebuild();
+                                saveBrushes();
+                            }
+                        }).show();
+            }
         });
+        return brushPanel.view();
+    }
+
+    private View colorPanel() {
+        return new ColorPanel(this, engine.brushes.color(), engine.brushes.recent(), new ColorPanel.Listener() {
+            @Override public void onColor(int chosen) {
+                engine.brushes.setColor(chosen);
+                updateButtons();
+            }
+
+            @Override public void onPickFromPage() {
+                closePanel();
+                page.startPicking();
+                toast("Touch the page to pick its colour.");
+            }
+        }).view();
+    }
+
+    private View layerPanel() {
+        layerPanel = new LayerPanel(this, engine, new LayerPanel.Listener() {
+            @Override public void onLayersChanged() {
+                page.invalidate();
+                onDrawingChanged();
+            }
+
+            @Override public void onRenameLayer() {
+                askName("Name for this layer", engine.document().activeLayer().name, new OnName() {
+                    @Override public void onName(String name) {
+                        engine.renameLayer(name);
+                        layerPanel.rebuild();
+                        onDrawingChanged();
+                    }
+                });
+            }
+
+            @Override public void onMessage(String message) {
+                toast(message);
+            }
+        });
+        return layerPanel.view();
+    }
+
+    private interface OnName {
+        void onName(String name);
+    }
+
+    private void askName(String title, String now, final OnName action) {
+        final EditText text = new EditText(this);
+        text.setSingleLine();
+        text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        text.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
+                | EditorInfo.IME_ACTION_DONE);
+        text.setText(now);
+        text.selectAll();
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(text)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        String name = text.getText().toString().trim();
+                        if (!name.isEmpty()) {
+                            action.onName(name.length() > 40 ? name.substring(0, 40) : name);
+                        }
+                    }
+                }).create();
+        text.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override public boolean onEditorAction(TextView v, int action, KeyEvent e) {
+                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();   // "Done" key
+                return true;
+            }
+        });
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialog.show();
     }
 
     private View menuPanel() {
@@ -209,7 +323,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 savePicture();
             }
         });
-        Panels.addAction(menu, "Clear page", "Undo brings it back", new View.OnClickListener() {
+        Panels.addAction(menu, "Clear layer", "Undo brings it back", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();
                 page.redraw(engine.clear());
@@ -244,6 +358,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             ((ViewGroup) panel.getParent()).removeView(panel);
             panel = null;
             panelOwner = null;
+            brushPanel = null;
+            layerPanel = null;
         }
     }
 
@@ -255,22 +371,44 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     }
 
     private void updateButtons() {
-        pen.setChosen(!engine.brush.eraser);
-        eraser.setChosen(engine.brush.eraser);
-        size.setDot(Panels.toPosition(engine.brush.size()));
-        color.setColor(engine.brush.color);
+        BrushBox b = engine.brushes;
+        brush.setIcon(iconFor(b.paintTool()));
+        brush.setChosen(!b.erasing());
+        eraser.setChosen(b.erasing());
+        size.setDot(BrushPanel.toPosition(b.current().size()));
+        color.setColor(b.color());
         undo.setEnabled(engine.canUndo());
         redo.setEnabled(engine.canRedo());
     }
 
     // ----- page events -----
 
-    @Override public void onTouchStarted() {
+    @Override public boolean onTouchStarted() {
+        boolean open = panel != null;
         closePanel();
         handler.removeCallbacks(autosave);
+        return open;
+    }
+
+    @Override public void onStrokeStarted() {
+        colorUsed |= !engine.brushes.erasing();
+    }
+
+    @Override public void onLayerHidden() {
+        toast("This layer is hidden. Show it, or choose another one, in Layers.");
+        handler.postDelayed(autosave, AUTOSAVE_AFTER_MS);      // the touch had put it off
+    }
+
+    @Override public void onColorPicked(int picked, boolean last) {
+        engine.brushes.setColor(picked);
+        updateButtons();
     }
 
     @Override public void onDrawingChanged() {
+        if (colorUsed) {
+            engine.brushes.colorUsed();
+            colorUsed = false;
+        }
         updateButtons();
         handler.removeCallbacks(autosave);
         handler.postDelayed(autosave, AUTOSAVE_AFTER_MS);
@@ -284,13 +422,17 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             handler.postDelayed(autosave, AUTOSAVE_AFTER_MS);
             return;
         }
+        saveBrushes();      // here too, so that a crash does not lose them
         final int version = engine.changes();
         if (version == savedChanges) {
             return;
         }
-        final Document copy;
+        final DocumentStore.Snapshot copy;
         try {
-            copy = engine.document().snapshot();
+            copy = new DocumentStore.Snapshot(engine.document());
+        } catch (IOException e) {
+            Log.e(TAG, "cannot describe the drawing", e);
+            return;
         } catch (OutOfMemoryError e) {
             Log.e(TAG, "no memory to save now; trying again shortly", e);
             handler.postDelayed(autosave, AUTOSAVE_AFTER_MS);
@@ -300,7 +442,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         STORAGE.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    DocumentStore.save(copy, file);
+                    copy.write(file);
                 } catch (final IOException e) {
                     Log.e(TAG, "autosave failed", e);
                     handler.post(new Runnable() {
@@ -309,17 +451,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                             toast("The drawing could not be saved: " + e.getMessage());
                         }
                     });
-                } finally {
-                    recycle(copy);
                 }
             }
         });
-    }
-
-    private static void recycle(Document copy) {
-        for (int i = 0; i < copy.layers.size(); i++) {
-            copy.layers.get(i).bitmap.recycle();
-        }
     }
 
     private void savePicture() {
@@ -362,19 +496,34 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         return getSharedPreferences("sketchbook", MODE_PRIVATE);
     }
 
-    private void restoreBrush() {
+    private BrushBox restoreBrushes() {
         SharedPreferences p = preferences();
-        engine.brush.color = p.getInt("color", engine.brush.color);
-        engine.brush.setSize(false, p.getFloat("penSize", engine.brush.size(false)));
-        engine.brush.setSize(true, p.getFloat("eraserSize", engine.brush.size(true)));
+        String saved = p.getString("brushes", null);
+        if (saved != null) {
+            return BrushBox.restore(saved);
+        }
+        BrushBox box = new BrushBox();              // carry over the settings of version 0.1
+        box.current().setSize(p.getFloat("penSize", box.current().size()));
+        box.setColor(p.getInt("color", box.color()));
+        return box;
+    }
+
+    private void saveBrushes() {
+        preferences().edit().putString("brushes", engine.brushes.save()).apply();
+    }
+
+    private static Icon iconFor(Brush.Tool tool) {
+        switch (tool) {
+            case PENCIL: return Icon.PENCIL;
+            case MARKER: return Icon.MARKER;
+            case SOFT: return Icon.SOFT;
+            default: return Icon.PEN;
+        }
     }
 
     @Override protected void onPause() {
         page.endTouch();
         save();
-        preferences().edit().putInt("color", engine.brush.color)
-                .putFloat("penSize", engine.brush.size(false))
-                .putFloat("eraserSize", engine.brush.size(true)).apply();
         super.onPause();
     }
 

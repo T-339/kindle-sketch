@@ -35,10 +35,12 @@ public class PixelsTest {
     private DrawingEngine engine;
 
     @Before public void start() {
-        engine = new DrawingEngine(Document.blank());
-        engine.brush.color = Color.BLUE;
-        engine.brush.setSize(false, 10);
-        engine.brush.setSize(true, 30);
+        engine = new DrawingEngine(Document.blank(), new BrushBox(), 128 << 20);
+        engine.brushes.setColor(Color.BLUE);
+        engine.brushes.current().setSize(10);
+        engine.brushes.choose(Brush.Tool.ERASER);
+        engine.brushes.current().setSize(30);
+        engine.brushes.choose(Brush.Tool.PEN);
     }
 
     private Bitmap layer() {
@@ -83,7 +85,7 @@ public class PixelsTest {
 
     @Test public void eraserMakesTransparent() {
         line(100, 100, 300, 100);
-        engine.brush.eraser = true;
+        engine.brushes.choose(Brush.Tool.ERASER);
         line(200, 50, 200, 150);
         assertEquals(0, layer().getPixel(200, 100));
         assertEquals(Color.BLUE, layer().getPixel(120, 100));
@@ -95,8 +97,8 @@ public class PixelsTest {
         java.util.ArrayList<Bitmap> states = new java.util.ArrayList<Bitmap>();
         states.add(copy());
         for (int i = 0; i < 25; i++) {
-            engine.brush.eraser = i % 5 == 4;
-            engine.brush.color = 0xFF000000 | random.nextInt(0xFFFFFF);
+            engine.brushes.setColor(random.nextInt(0xFFFFFF));
+            engine.brushes.choose(Brush.Tool.values()[i % 5]);      // every tool takes a turn
             // Some lines leave the page on purpose.
             line(random.nextInt(1400) - 60, random.nextInt(900) - 50,
                     random.nextInt(1400) - 60, random.nextInt(900) - 50);
@@ -144,7 +146,7 @@ public class PixelsTest {
         engine.document().activeLayer().name = "Büro \"1\"";
         engine.document().activeLayer().opacity = 0.5f;
         File file = new File(folder.getRoot(), "a.sketch");
-        DocumentStore.save(engine.document().snapshot(), file);
+        DocumentStore.save(engine.document(), file);
         Document back = DocumentStore.load(file);
         assertTrue(same(layer(), back.activeLayer().bitmap));
         assertEquals("Büro \"1\"", back.activeLayer().name);
@@ -160,7 +162,7 @@ public class PixelsTest {
         File file = new File(folder.getRoot(), "a.sketch");
         DocumentStore.save(engine.document(), file);
         engine.setDocument(DocumentStore.load(file));
-        engine.brush.eraser = true;
+        engine.brushes.choose(Brush.Tool.ERASER);
         line(200, 50, 200, 150);
         assertEquals(0, layer().getPixel(200, 100));
     }

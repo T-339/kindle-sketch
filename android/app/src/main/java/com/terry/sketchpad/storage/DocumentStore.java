@@ -16,6 +16,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -33,28 +35,113 @@ public final class DocumentStore {
     private DocumentStore() {
     }
 
-    public static void save(Document d, File file) throws IOException {
-        File temporary = new File(file.getPath() + ".tmp");
-        FileOutputStream raw = new FileOutputStream(temporary);
-        try {
-            ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(raw, 32768));
-            zip.setLevel(1);        // the PNGs are compressed already
-            zip.putNextEntry(new ZipEntry("document.json"));
-            zip.write(describe(d).getBytes("UTF-8"));
-            zip.closeEntry();
-            for (int i = 0; i < d.layers.size(); i++) {
-                zip.putNextEntry(new ZipEntry("layers/" + i + ".png"));
-                if (!d.layers.get(i).bitmap.compress(Bitmap.CompressFormat.PNG, 100, zip)) {
-                    throw new IOException("could not write layer " + i);
-                }
-                zip.closeEntry();
-            }
-            zip.finish();
-            zip.flush();
-            raw.getFD().sync();
-        } finally {
-            raw.close();
+    /**
+     * A drawing as it was at one moment, ready to be written by another thread
+     * while drawing goes on. Only layers changed since the last save are copied
+     * and compressed again; for the others the PNG from last time is reused.
+     */
+    public static final class Snapshot {
+        private static final class Part {
+            Layer layer;
+            int version;
+            byte[] png;
+            Bitmap copy;        // set when png is not known yet
         }
+
+        private final String description;
+        private final List<Part> parts = new ArrayList<Part>();
+
+        /** Call on the thread that draws. */
+        public Snapshot(Document d) throws IOException {
+            description = describe(d);
+            try {
+                for (Layer layer : d.layers) {
+                    Part p = new Part();
+                    p.layer = layer;
+                    p.version = layer.version();
+                    p.png = layer.savedPng();
+                    parts.add(p);
+                    if (p.png == null) {
+                        p.copy = layer.bitmap.copy(Bitmap.Config.ARGB_8888, false);
+                        if (p.copy == null) {
+                            throw new OutOfMemoryError("no room to copy a layer");
+                        }
+                    }
+                }
+            } catch (OutOfMemoryError e) {
+                release();
+                throw e;
+            }
+        }
+
+        /** Layers that had to be copied. */
+        public int changedLayers() {
+            int n = 0;
+            for (Part p : parts) {
+                n += p.copy != null ? 1 : 0;
+            }
+            return n;
+        }
+
+        private void release() {
+            for (Part p : parts) {
+                if (p.copy != null) {
+                    p.copy.recycle();
+                    p.copy = null;
+                }
+            }
+        }
+
+        /** Writes the file. Can be called once. */
+        public void write(File file) throws IOException {
+            try {
+                for (Part p : parts) {
+                    if (p.copy != null) {
+                        ByteArrayOutputStream out = new ByteArrayOutputStream(65536);
+                        if (!p.copy.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                            throw new IOException("could not compress a layer");
+                        }
+                        p.png = out.toByteArray();
+                        p.copy.recycle();
+                        p.copy = null;
+                        p.layer.setSavedPng(p.version, p.png);
+                    }
+                }
+                writeZip(file);
+            } finally {
+                release();
+            }
+        }
+
+        private void writeZip(File file) throws IOException {
+            File temporary = new File(file.getPath() + ".tmp");
+            FileOutputStream raw = new FileOutputStream(temporary);
+            try {
+                ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(raw, 32768));
+                zip.setLevel(1);        // the PNGs are compressed already
+                zip.putNextEntry(new ZipEntry("document.json"));
+                zip.write(description.getBytes("UTF-8"));
+                zip.closeEntry();
+                for (int i = 0; i < parts.size(); i++) {
+                    zip.putNextEntry(new ZipEntry("layers/" + i + ".png"));
+                    zip.write(parts.get(i).png);
+                    zip.closeEntry();
+                }
+                zip.finish();
+                zip.flush();
+                raw.getFD().sync();
+            } finally {
+                raw.close();
+            }
+            replace(file, temporary);
+        }
+    }
+
+    public static void save(Document d, File file) throws IOException {
+        new Snapshot(d).write(file);
+    }
+
+    private static void replace(File file, File temporary) throws IOException {
         File backup = backupOf(file);
         if (file.exists() && !file.renameTo(backup)) {
             throw new IOException("could not keep a backup");
@@ -121,7 +208,9 @@ public final class DocumentStore {
             JSONArray layers = json.getJSONArray("layers");
             for (int i = 0; i < layers.length(); i++) {
                 JSONObject l = layers.getJSONObject(i);
-                Layer layer = new Layer(picture(bytes(zip, l.getString("file")), d), l.getString("name"));
+                byte[] png = bytes(zip, l.getString("file"));
+                Layer layer = new Layer(picture(png, d), l.getString("name"));
+                layer.setSavedPng(layer.version(), png);
                 layer.opacity = (float) l.getDouble("opacity");
                 layer.visible = l.getBoolean("visible");
                 d.layers.add(layer);

@@ -1,6 +1,7 @@
 package com.terry.sketchpad.ui;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
@@ -12,7 +13,6 @@ import android.view.View;
 
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
-import com.terry.sketchpad.engine.Layer;
 import com.terry.sketchpad.input.StrokePointer;
 
 /**
@@ -23,9 +23,15 @@ import com.terry.sketchpad.input.StrokePointer;
  */
 public final class SketchView extends View implements StrokePointer.Listener {
     public interface Listener {
-        void onTouchStarted();
+        /** Returns true if this closed a panel; then a mere tap is not meant to draw. */
+        boolean onTouchStarted();
+        void onStrokeStarted();
         /** A stroke ended or was taken back. */
         void onDrawingChanged();
+        /** The user tried to draw on a hidden layer. */
+        void onLayerHidden();
+        /** While picking a colour; last is true when the finger is lifted. */
+        void onColorPicked(int color, boolean last);
     }
 
     private static final float MIN_ZOOM = 0.5f, MAX_ZOOM = 8f;
@@ -37,7 +43,6 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private final StrokePointer pointer = new StrokePointer(this);
     private final Matrix toScreen = new Matrix();
     private final Matrix toPage = new Matrix();
-    private final Paint paper = new Paint();
     private final Paint picture = new Paint();
     private final float[] point = new float[2];
     private final RectF mapped = new RectF();
@@ -51,6 +56,11 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private float downX, downY;
     private long downTime;
     private float lastSpread, lastMidX, lastMidY;
+    private Bitmap flat;                    // all layers in one, only while moving the page
+    private boolean smooth;                 // soften pixels at the current zoom
+    private boolean picking;
+    private boolean closing;                // this touch closed a panel and has not moved far yet
+    private float startX, startY;
 
     public SketchView(Context context, DrawingEngine engine, Listener listener) {
         super(context);
@@ -79,7 +89,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
         toScreen.setScale(zoom, zoom);
         toScreen.postTranslate(left, top);
         toScreen.invert(toPage);
-        picture.setFilterBitmap(zoom != 1f && zoom < 4f);   // from 4x on, show clean pixels
+        smooth = zoom != 1f && zoom < 4f;       // from 4x on, show clean pixels
         invalidate();
     }
 
@@ -92,21 +102,14 @@ public final class SketchView extends View implements StrokePointer.Listener {
     // ----- painting -----
 
     @Override protected void onDraw(Canvas c) {
-        Document d = engine.document();
         c.drawColor(Theme.DESK);
         c.save();
         c.concat(toScreen);
-        paper.setColor(d.paper);
-        c.drawRect(0, 0, d.width, d.height, paper);
-        for (Layer layer : d.layers) {
-            if (layer.visible) {
-                picture.setAlpha(Math.round(layer.opacity * 255));
-                c.drawBitmap(layer.bitmap, 0, 0, picture);
-            }
-        }
-        if (engine.isDrawing()) {
-            c.clipRect(0, 0, d.width, d.height);
-            engine.drawTail(c);
+        if (flat != null) {
+            picture.setFilterBitmap(smooth);
+            c.drawBitmap(flat, 0, 0, picture);
+        } else {
+            engine.drawPage(c, smooth);
         }
         c.restore();
     }
@@ -114,12 +117,8 @@ public final class SketchView extends View implements StrokePointer.Listener {
     /** Repaints a part of the page, plus where the loose end of the line is and was. */
     public void redraw(Rect pageArea) {
         rect.set(pageArea);
-        if (engine.isDrawing()) {
-            engine.tailBounds(tail);
-            rect.union(tail);
-        } else {
-            tail.setEmpty();
-        }
+        engine.tailBounds(tail);
+        rect.union(tail);
         rect.union(oldTail);
         oldTail.set(tail);
         if (rect.isEmpty()) {
@@ -135,12 +134,16 @@ public final class SketchView extends View implements StrokePointer.Listener {
 
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
+        if (picking) {
+            pickAt(e, action);
+            return true;
+        }
         if (action == MotionEvent.ACTION_DOWN) {
             zooming = false;
             downX = e.getX();
             downY = e.getY();
             downTime = e.getEventTime();
-            listener.onTouchStarted();
+            closing = listener.onTouchStarted();
         } else if (action == MotionEvent.ACTION_POINTER_DOWN && !zooming && wantsZoom(e)) {
             zooming = true;
             if (pointer.isDown()) {
@@ -150,6 +153,9 @@ public final class SketchView extends View implements StrokePointer.Listener {
         }
         if (zooming) {
             moveAndZoom(e, action);
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                dropFlat();
+            }
         } else {
             pointer.onTouchEvent(e);
         }
@@ -173,6 +179,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
         float midX = (x0 + x1) / 2, midY = (y0 + y1) / 2;
         float spread = Math.max(10f, (float) Math.hypot(x1 - x0, y1 - y0));
         if (action == MotionEvent.ACTION_MOVE && lastSpread > 0) {
+            makeFlat();
             float z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * spread / lastSpread));
             left = midX - (lastMidX - left) * z / zoom;
             top = midY - (lastMidY - top) * z / zoom;
@@ -187,6 +194,42 @@ public final class SketchView extends View implements StrokePointer.Listener {
         lastMidY = midY;
     }
 
+    /** Joining the layers once is far quicker than on every step of a zoom. */
+    private void makeFlat() {
+        if (flat == null && engine.document().layers.size() > 1) {
+            try {
+                flat = engine.document().flatten();
+            } catch (OutOfMemoryError e) {
+                flat = null;        // slower, but it works
+            }
+        }
+    }
+
+    private void dropFlat() {
+        if (flat != null) {
+            flat.recycle();
+            flat = null;
+            invalidate();
+        }
+    }
+
+    /** The next touch picks a colour from the page instead of drawing. */
+    public void startPicking() {
+        endTouch();
+        picking = true;
+    }
+
+    private void pickAt(MotionEvent e, int action) {
+        toPage(e.getX(), e.getY());
+        int color = engine.document().colorAt((int) Math.floor(point[0]), (int) Math.floor(point[1]));
+        if (action == MotionEvent.ACTION_CANCEL) {
+            picking = false;
+        } else {
+            picking = action != MotionEvent.ACTION_UP;
+            listener.onColorPicked(color, !picking);
+        }
+    }
+
     /** At least a quarter of the screen always shows the page. */
     private void keepInReach() {
         float w = engine.document().width * zoom, h = engine.document().height * zoom;
@@ -198,6 +241,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
     /** Called when the app is left or a dialog takes over. */
     public void endTouch() {
         pointer.cancel(SystemClock.uptimeMillis());
+        dropFlat();
     }
 
     private void toPage(float x, float y) {
@@ -207,18 +251,26 @@ public final class SketchView extends View implements StrokePointer.Listener {
     }
 
     @Override public void onStrokeDown(long time, float x, float y, float pressure) {
+        startX = x;
+        startY = y;
         toPage(x, y);
         redraw(engine.begin(point[0], point[1]));
+        if (engine.isDrawing()) {
+            listener.onStrokeStarted();
+        } else {
+            listener.onLayerHidden();
+        }
     }
 
     @Override public void onStrokeMove(long time, float x, float y, float pressure) {
+        closing &= Math.hypot(x - startX, y - startY) < Theme.dp(getContext(), 12);
         toPage(x, y);
         redraw(engine.move(point[0], point[1]));
     }
 
     @Override public void onStrokeUp(long time, float x, float y, float pressure) {
         toPage(x, y);
-        redraw(engine.finish(point[0], point[1]));
+        redraw(closing ? engine.discard() : engine.finish(point[0], point[1]));
         listener.onDrawingChanged();
     }
 

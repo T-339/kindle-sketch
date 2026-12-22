@@ -21,7 +21,7 @@ public class PureEngineTest implements StrokeSmoother.Sink {
         StrokeSmoother s = new StrokeSmoother(0.8f);
         Random random = new Random(5);
         float x = 100, y = 100;
-        s.begin(x, y);
+        s.begin(x, y, 0);
         for (int i = 0; i < 200; i++) {
             x += random.nextFloat() * 20 - 8;
             y += random.nextFloat() * 20 - 10;
@@ -39,15 +39,33 @@ public class PureEngineTest implements StrokeSmoother.Sink {
 
     @Test public void jitterIsIgnoredAndStrokesDoNotShareState() {
         StrokeSmoother s = new StrokeSmoother(1f);
-        s.begin(10, 10);
+        s.begin(10, 10, 0);
         s.add(10.3f, 10.2f, this);
         assertTrue(curves.isEmpty());
         s.add(20, 10, this);
         s.end(30, 10, this);
         curves.clear();
-        s.begin(500, 500);
+        s.begin(500, 500, 0);
         s.add(510, 500, this);
         assertEquals(500f, curves.get(0)[0], 0f);
+    }
+
+    @Test public void steadinessIronsOutWobble() {
+        float[] wobble = new float[2];
+        for (int i = 0; i < 2; i++) {
+            curves.clear();
+            StrokeSmoother s = new StrokeSmoother(0.8f);
+            s.begin(0, 100, i * 0.8f);
+            for (int n = 1; n < 100; n++) {
+                s.add(n * 5, n % 2 == 0 ? 96 : 104, this);
+            }
+            s.end(500, 100, this);
+            for (float[] c : curves) {
+                wobble[i] = Math.max(wobble[i], Math.abs(c[3] - 100));
+            }
+            assertEquals("still ends at the finger", 500f, curves.get(curves.size() - 1)[4], 0f);
+        }
+        assertTrue(wobble[0] + " " + wobble[1], wobble[1] < wobble[0] / 2);
     }
 
     @Test public void packedPixelsComeBackExactly() {

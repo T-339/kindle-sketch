@@ -10,9 +10,12 @@ import android.view.View;
 
 /** Toolbar button with a line drawing made in code, so it is sharp at any size. */
 public final class IconButton extends View {
-    public enum Icon { PEN, ERASER, SIZE, COLOR, UNDO, REDO, FIT, MENU, HIDE, SHOW }
+    public enum Icon {
+        PEN, PENCIL, MARKER, SOFT, ERASER, SIZE, COLOR, LAYERS, UNDO, REDO, FIT, MENU, HIDE, SHOW,
+        EYE, EYE_OFF, UP, DOWN
+    }
 
-    private final Icon icon;
+    private Icon icon;
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -30,6 +33,13 @@ public final class IconButton extends View {
         line.setStrokeWidth(1.8f);
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    public void setIcon(Icon icon) {
+        if (this.icon != icon) {
+            this.icon = icon;
+            invalidate();
+        }
     }
 
     public void setChosen(boolean chosen) {
@@ -80,6 +90,48 @@ public final class IconButton extends View {
                 poly(4, 20, 5, 15.5f, 16.5f, 4, 20, 7.5f, 8.5f, 19);
                 path.close();
                 seg(14, 6.5f, 17.5f, 10);
+                break;
+            case PENCIL:
+                poly(7, 21, 7, 8, 12, 2.5f, 17, 8, 17, 21);
+                path.close();
+                seg(7, 8, 17, 8);
+                seg(12, 11, 12, 21);
+                break;
+            case MARKER:
+                poly(8, 21, 8, 13, 5.5f, 10, 18.5f, 10, 16, 13, 16, 21);
+                path.close();
+                poly(9, 10, 9, 5.5f, 15, 2.5f, 15, 10);
+                break;
+            case SOFT:
+                fill.setColor(line.getColor());
+                for (int i = 0; i < 4; i++) {
+                    fill.setAlpha(60);
+                    c.drawCircle(12, 12, 10 - i * 2.4f, fill);
+                }
+                fill.setAlpha(255);
+                break;
+            case LAYERS:
+                poly(12, 3, 21.5f, 8, 12, 13, 2.5f, 8);
+                path.close();
+                poly(2.5f, 12.2f, 12, 17.2f, 21.5f, 12.2f);
+                poly(2.5f, 16.4f, 12, 21.4f, 21.5f, 16.4f);
+                break;
+            case EYE:
+            case EYE_OFF:
+                path.moveTo(2, 12);
+                path.quadTo(12, 1.5f, 22, 12);
+                path.quadTo(12, 22.5f, 2, 12);
+                path.addCircle(12, 12, 3.2f, Path.Direction.CW);
+                if (icon == Icon.EYE_OFF) {
+                    line.setColor(0x90E8EDF2);
+                    seg(4, 20, 20, 4);
+                }
+                break;
+            case UP:
+                poly(5, 15.5f, 12, 8.5f, 19, 15.5f);
+                break;
+            case DOWN:
+                poly(5, 8.5f, 12, 15.5f, 19, 8.5f);
                 break;
             case ERASER:
                 poly(3, 14.5f, 13, 4.5f, 20, 11.5f, 12, 19.5f, 8, 19.5f);
