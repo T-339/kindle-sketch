@@ -1,0 +1,98 @@
+"""Turns the tablet's messages into clean, separate strokes."""
+
+import threading
+from collections import Counter
+
+
+class StrokeTracker:
+    """Owns the question "is a stroke in progress?".
+
+    The output needs down(x, y, pressure) -> bool, move(x, y, pressure) and
+    up(x, y, reason). x and y may be None in up() when no position is known.
+    It is guaranteed to see DOWN, MOVE*, UP and nothing else, whatever arrives.
+    """
+
+    def __init__(self, output):
+        self._output = output
+        self._lock = threading.RLock()
+        self._active = None      # stroke id with the button held
+        self._last_seq = 0
+        self._last_stroke = -1   # highest stroke id seen in a D
+        self.stats = Counter()
+
+    @property
+    def is_down(self):
+        return self._active is not None
+
+    def new_connection(self):
+        with self._lock:
+            self.release("new connection")
+            self._last_seq = 0
+            self._last_stroke = -1
+            self.stats.clear()
+
+    def release(self, reason, x=None, y=None):
+        """Let go of the button if it is held. Safe to call at any time."""
+        with self._lock:
+            if self._active is None:
+                return False
+            self._active = None
+            self.stats["released"] += 1
+            if reason != "up":
+                self.stats["forced_releases"] += 1
+            self._output.up(x, y, reason)
+            return True
+
+    def malformed(self):
+        with self._lock:
+            self.stats["malformed"] += 1
+            # The damaged line may have been a touch-up, and it used up a
+            # sequence number that cannot be read.
+            self.release("damaged message")
+
+    def sequence(self, seq):
+        """Check message order. Returns False if the message must be ignored."""
+        with self._lock:
+            if seq <= self._last_seq:
+                self.stats["duplicates"] += 1
+                return False
+            if seq != self._last_seq + 1:
+                self.stats["gaps"] += 1
+                self.release("missing message")
+            self._last_seq = seq
+            return True
+
+    def touch(self, event):
+        with self._lock:
+            if not self.sequence(event.seq):
+                return
+            if event.kind == "D":
+                self._down(event)
+            elif event.kind == "M":
+                if event.stroke == self._active:
+                    self.stats["moves"] += 1
+                    self._output.move(event.x, event.y, event.pressure)
+                else:
+                    self.stats["ignored_moves"] += 1
+            elif event.kind == "U":
+                self.stats["ups"] += 1
+                if event.stroke == self._active:
+                    self.release("up", event.x, event.y)
+                else:
+                    self.release("stroke mismatch")
+            else:
+                self.stats["cancels"] += 1
+                self.release("cancelled on tablet")
+
+    def _down(self, event):
+        self.stats["downs"] += 1
+        self.release("new stroke before the last one ended")
+        if event.stroke <= self._last_stroke:
+            self.stats["duplicates"] += 1
+            return
+        self._last_stroke = event.stroke
+        if self._output.down(event.x, event.y, event.pressure):
+            self._active = event.stroke
+            self.stats["pressed"] += 1
+        else:
+            self.stats["blocked"] += 1

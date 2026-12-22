@@ -1,0 +1,86 @@
+"""Saved settings and calibration profiles."""
+
+import json
+import os
+import sys
+
+WHOLE_SCREEN = "Whole screen"
+
+
+def folder():
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    path = os.path.join(base, "AsusDrawingBridge")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def new_profile(kind="screen"):
+    """A profile says where to draw.
+
+    kind "screen": all of one monitor (number in "monitor").
+    kind "area":   a fixed rectangle on the desktop.
+    kind "window": a rectangle measured from the corner of a program's window,
+                   so it follows the window when it is moved.
+    """
+    return {"kind": kind, "monitor": 0, "rect": None, "exe": "", "class": "",
+            "client": None, "keep_shape": True, "nudge": [0, 0]}
+
+
+def _good_profile(p):
+    def numbers(value, count):
+        return (isinstance(value, list) and len(value) == count
+                and all(isinstance(n, int) for n in value))
+    if not isinstance(p, dict) or p.get("kind") not in ("screen", "area", "window"):
+        return None
+    clean = new_profile()
+    clean.update({k: p[k] for k in clean if k in p})
+    if not isinstance(clean["monitor"], int) or not numbers(clean["nudge"], 2):
+        return None
+    if clean["kind"] != "screen":
+        if not numbers(clean["rect"], 4) or clean["rect"][2] < 10 or clean["rect"][3] < 10:
+            return None
+    if clean["client"] is not None and not numbers(clean["client"], 2):
+        return None
+    return clean
+
+
+class Settings:
+    def __init__(self, path=None):
+        self.path = path or os.path.join(folder(), "settings.json")
+        self.profiles = {WHOLE_SCREEN: new_profile()}
+        self.current = WHOLE_SCREEN
+        self.allowed = {}          # device id -> name
+        self._load()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                data = json.load(f)
+            for name, raw in data.get("profiles", {}).items():
+                profile = _good_profile(raw)
+                if profile:
+                    self.profiles[name] = profile
+            if data.get("current") in self.profiles:
+                self.current = data["current"]
+            self.allowed = {str(k): str(v) for k, v in data.get("allowed", {}).items()}
+        except FileNotFoundError:
+            pass
+        except (ValueError, AttributeError, OSError):
+            try:                    # keep the unreadable file, start fresh
+                os.replace(self.path, self.path + ".broken")
+            except OSError:
+                pass
+
+    def save(self):
+        data = {"profiles": self.profiles, "current": self.current, "allowed": self.allowed}
+        temporary = self.path + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(temporary, self.path)
+
+    @property
+    def profile(self):
+        return self.profiles[self.current]

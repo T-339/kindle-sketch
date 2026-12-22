@@ -1,0 +1,161 @@
+"""Plays strokes into Windows from one thread, and never leaves a button held."""
+
+import threading
+import time
+from collections import deque
+
+
+class Injector:
+    """Feeds a mouse backend: press(x, y), drag(x, y), release(x, y or None).
+
+    MIN_UP keeps the button up for a moment between strokes. Two strokes can
+    arrive in one network packet; without the pause a program that samples the
+    button rather than reading every event would see one long stroke.
+    """
+
+    MIN_UP = 0.012
+    MOVE_GAP = 0.001
+    CATCH_UP = 12
+    MAX_BACKLOG = 200
+
+    def __init__(self, backend, on_error=None, clock=time.perf_counter, sleep=time.sleep):
+        self._backend = backend
+        self._on_error = on_error or (lambda message: None)
+        self._clock = clock
+        self._sleep = sleep
+        self._queue = deque()
+        self._wake = threading.Condition()
+        self._device = threading.RLock()   # held while touching the real mouse
+        self._generation = 0
+        self._held = False
+        self._released_at = -1.0
+        self._running = True
+        self.presses = 0
+        self.releases = 0
+        self.errors = 0
+        self._thread = threading.Thread(target=self._run, name="injector", daemon=True)
+        self._thread.start()
+
+    @property
+    def is_held(self):
+        return self._held
+
+    def down(self, x, y):
+        self._put(("down", x, y))
+
+    def move(self, x, y):
+        self._put(("move", x, y))
+
+    def up(self, x=None, y=None):
+        self._put(("up", x, y))
+
+    def _put(self, action):
+        with self._wake:
+            if (action[0] == "move" and len(self._queue) >= self.MAX_BACKLOG
+                    and self._queue[-1][0] == "move"):
+                self._queue[-1] = action   # falling behind: thin out moves only
+            else:
+                self._queue.append(action)
+            self._wake.notify()
+
+    def abort(self):
+        """Forget everything waiting and release the button before returning."""
+        with self._wake:
+            self._queue.clear()
+            self._generation += 1
+        with self._device:
+            self._release(None, None)
+
+    def close(self):
+        with self._wake:
+            self._running = False
+            self._wake.notify()
+        self.abort()
+        if threading.current_thread() is not self._thread:
+            self._thread.join(1.0)
+        self.abort()
+
+    def wait_idle(self, timeout=2.0):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            with self._wake:
+                empty = not self._queue
+            if empty:
+                with self._device:
+                    if not self._queue:
+                        return True
+            time.sleep(0.002)
+        return False
+
+    def _run(self):
+        while True:
+            with self._wake:
+                while self._running and not self._queue:
+                    self._wake.wait()
+                if not self._running:
+                    return
+                generation = self._generation
+                action = self._queue[0]
+            if action[0] == "down":
+                pause = self._released_at + self.MIN_UP - self._clock()
+                if pause > 0:
+                    self._sleep(pause)
+            with self._device:
+                with self._wake:
+                    if generation != self._generation or not self._queue:
+                        continue
+                    action = self._queue.popleft()
+                try:
+                    self._play(*action)
+                except Exception as error:   # any failure must end in a release
+                    self.errors += 1
+                    self._release(None, None)
+                    self._on_error(str(error))
+            # Spread out moves that arrived together, but never fall behind for it.
+            if action[0] == "move" and len(self._queue) < self.CATCH_UP:
+                self._sleep(self.MOVE_GAP)
+
+    def _play(self, kind, x, y):
+        if kind == "down":
+            if self._held:
+                self._release(None, None)
+            self._held = True      # set first: if press() half-fails we still release
+            self._backend.press(x, y)
+            self.presses += 1
+        elif kind == "move":
+            if self._held:
+                self._backend.drag(x, y)
+        else:
+            self._release(x, y)
+
+    def _release(self, x, y):
+        if not self._held:
+            return
+        try:
+            self._backend.release(x, y)
+        except Exception as error:
+            self.errors += 1
+            self._on_error("Could not release the mouse button: %s" % error)
+            try:
+                self._backend.release(None, None)
+            except Exception:
+                return             # still held: the next abort() tries again
+        self._held = False
+        self._released_at = self._clock()
+        self.releases += 1
+
+
+class RecordingMouse:
+    """Backend for tests and for computers that are not running Windows."""
+
+    def __init__(self):
+        self.events = []
+
+    def press(self, x, y):
+        self.events.append(("press", x, y))
+
+    def drag(self, x, y):
+        self.events.append(("drag", x, y))
+
+    def release(self, x, y):
+        self.events.append(("release", x, y))
