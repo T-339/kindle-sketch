@@ -62,11 +62,13 @@ public final class BridgeClient {
     private volatile String error = "";
     private volatile float[] area = {0f, 0f, 1f, 1f};
     private volatile int roundTripMs = -1;
-    private volatile int width = 1, height = 1;
+    private int width = 1, height = 1;
+    private int toldWidth, toldHeight;      // what the PC was told on this connection; 0 before that
     private volatile long pingSeq, pingSentAt;
     private volatile long startedAt;
     private volatile boolean canMove;       // the PC knows about hover, click and views
-    private volatile boolean canZoom;
+    private volatile boolean canZoom, canPan;
+    private boolean panOpen;
     private boolean window;                 // what the PC should show: the whole program or the page
     private PictureClient pictures;
 
@@ -100,9 +102,18 @@ public final class BridgeClient {
         pictures = new PictureClient(sink);
     }
 
+    /** The PC hears the size when connecting, so a change means connecting again. */
     public void setSurfaceSize(int width, int height) {
-        this.width = Math.max(1, width);
-        this.height = Math.max(1, height);
+        synchronized (lock) {
+            this.width = Math.max(1, width);
+            this.height = Math.max(1, height);
+            if (toldWidth != 0 && (toldWidth != this.width || toldHeight != this.height)) {
+                toldWidth = 0;
+                if (link != Link.OFF) {
+                    closeQuietly(socket);
+                }
+            }
+        }
     }
 
     /** Connects, and keeps reconnecting until stop() is called. */
@@ -232,6 +243,41 @@ public final class BridgeClient {
         }
     }
 
+    /** Two fingers take hold of the page here. */
+    public void panStart(long ms, float x, float y) {
+        synchronized (lock) {
+            if (link == Link.CONNECTED && canPan) {
+                endStroke('C', ms, 0, 0, 0);
+                panOpen = true;
+                put(new Item('g', ms, x, y, 0));
+            }
+        }
+    }
+
+    public void pan(long ms, float x, float y) {
+        synchronized (lock) {
+            if (!panOpen) {
+                return;
+            }
+            Item last = queue.peekLast();
+            if (last != null && last.kind == 'G') {
+                last.x = x;         // only where the page is now matters
+                last.y = y;
+            } else {
+                put(new Item('G', ms, x, y, 0));
+            }
+        }
+    }
+
+    public void panEnd(long ms, float x, float y) {
+        synchronized (lock) {
+            if (panOpen) {
+                panOpen = false;
+                put(new Item('e', ms, x, y, 0));
+            }
+        }
+    }
+
     /** What the surface stands for: the whole program (true) or only the page. */
     public void showWindow(boolean window) {
         synchronized (lock) {
@@ -270,6 +316,7 @@ public final class BridgeClient {
                     return;
                 }
                 socket = s;
+                toldWidth = 0;
             }
             boolean greeted = false;
             String problem;
@@ -293,7 +340,7 @@ public final class BridgeClient {
                 strokeOpen = false;
                 state = detail = "";
                 roundTripMs = -1;
-                canMove = canZoom = false;
+                canMove = canZoom = canPan = panOpen = false;
                 if (link == Link.REFUSED) {
                     thread = null;
                 } else {
@@ -317,7 +364,13 @@ public final class BridgeClient {
     /** Returns true if the PC accepted us and later closed the connection. */
     private boolean converse(final Socket s) throws IOException {
         OutputStream out = s.getOutputStream();
-        write(out, Protocol.hello(device, width, height, name) + "\n");
+        String hello;
+        synchronized (lock) {
+            toldWidth = width;
+            toldHeight = height;
+            hello = Protocol.hello(device, width, height, name);
+        }
+        write(out, hello + "\n");
         final BufferedReader in = new BufferedReader(
                 new InputStreamReader(s.getInputStream(), "US-ASCII"), 1024);
         String[] reply = nextLine(in);
@@ -446,6 +499,7 @@ public final class BridgeClient {
                 synchronized (lock) {
                     canMove = true;
                     canZoom = Arrays.asList(reply).contains("zoom");
+                    canPan = Arrays.asList(reply).contains("pan");
                     showWindow(window);
                 }
                 if (pictures != null) {

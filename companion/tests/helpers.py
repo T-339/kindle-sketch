@@ -25,7 +25,7 @@ def split_strokes(events):
             current.append(event)
         elif kind == "hover":
             assert current is None, "hovered with the button down"
-        elif kind in ("wheel", "key"):
+        elif kind in ("wheel", "sideways", "key"):
             assert current is None, "%s during a stroke" % kind
         else:
             assert current is not None, "released twice"

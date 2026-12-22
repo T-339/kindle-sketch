@@ -7,7 +7,7 @@ from unittest import mock
 
 from drawing_bridge import protocol as p, winapi
 from drawing_bridge.injector import Injector, RecordingMouse
-from drawing_bridge.settings import Settings, usual_zoom
+from drawing_bridge.settings import Settings, usual_drag, usual_zoom
 from .helpers import Rig, split_strokes, wait
 
 
@@ -90,6 +90,70 @@ class PinchTest(unittest.TestCase):
             wait(self.key_is_up, 0.5)
             self.assertEqual({e[1] for e in self.events if e[0] == "key"}, {key} - {None})
 
+    # ----- moving the page -----
+
+    def pan(self, *points, end=True):
+        t = self.tablet
+        for i, (x, y) in enumerate(points):
+            t.seq += 1
+            t.raw(p.encode("G", t.seq, t.ms(), "%.5f" % x, "%.5f" % y,
+                           "start" if i == 0 else "end" if end and i == len(points) - 1 else "move"))
+
+    def test_middle_button_follows_the_fingers(self):
+        self.rig.settings.profile["drag"] = "middle"
+        self.pan((0.5, 0.5), (0.6, 0.5), (0.75, 0.25), (0.75, 0.25))
+        self.assertTrue(wait(lambda: self.events and self.events[-1][0] == "release"))
+        self.assertEqual(self.events[0][3], "middle")
+        self.assertEqual(len(split_strokes(self.events)), 1)
+        self.assertAlmostEqual(self.events[-2][1] - self.events[0][1], 1280 / 4, delta=1)
+        self.assertAlmostEqual(self.events[-2][2] - self.events[0][2], -800 / 4, delta=1)
+        self.assertEqual(self.rig.bridge.injector.presses, 0, "not counted as a stroke")
+        self.assertEqual(self.rig.bridge.injector.releases, 0)
+
+    def test_scrolling_goes_the_way_of_the_fingers_and_back(self):
+        steps = lambda kind: sum(e[1] for e in self.events if e[0] == kind)
+        way = [(0.5 + n / 100, 0.5 + n / 50) for n in range(21)]
+        self.pan(*way)                      # 256 pixels right, 320 down
+        self.assertTrue(wait(lambda: steps("wheel") == 6 and steps("sideways") == -5), self.events)
+        self.pan(*way[::-1])
+        self.assertTrue(wait(lambda: steps("wheel") == steps("sideways") == 0), self.events)
+        self.assertFalse([e for e in self.events if e[0] == "press"])
+
+    def test_page_is_let_go_whatever_happens(self):
+        bridge = self.rig.bridge
+        self.rig.settings.profile["drag"] = "middle"
+
+        def lost():
+            self.tablet.seq += 1
+            self.pan((0.5, 0.5), end=False)
+        ways = [lambda: self.zoom(1), lost, lambda: self.tablet.raw(b"rubbish\n"),
+                lambda: self.tablet.raw(self.tablet.event("D") + self.tablet.event("U")),
+                bridge.profile_changed, bridge.stop_drawing, self.tablet.close]
+        for way in ways:
+            self.pan((0.5, 0.5), (0.6, 0.6), end=False)
+            self.assertTrue(wait(lambda: bridge.injector.is_held))
+            way()
+            self.assertTrue(wait(lambda: not bridge.tracker._panning or way is lost))
+            if way is lost:
+                self.pan((0.5, 0.5), (0.5, 0.5))
+            self.assertTrue(wait(lambda: not bridge.injector.is_held))
+            bridge.start_drawing()
+        split_strokes(self.events)
+
+    def test_moving_right_after_zooming_has_no_key_held(self):
+        self.rig.settings.profile.update(drag="middle", zoom="alt")
+        self.zoom(1, 2)
+        self.pan((0.5, 0.5), (0.6, 0.6), (0.6, 0.6))
+        self.assertTrue(wait(lambda: self.events and self.events[-1][0] == "release"))
+        kinds = [e[0] if e[0] != "key" else "down" if e[2] else "up" for e in self.events]
+        self.assertLess(kinds.index("up"), kinds.index("press"))
+
+    def test_nothing_moves_when_stopped(self):
+        self.rig.bridge.stop_drawing()
+        self.pan((0.5, 0.5), (0.9, 0.9), (0.9, 0.9))
+        time.sleep(0.2)
+        self.assertEqual(self.events, [])
+
     def test_settings_survive_and_nonsense_does_not(self):
         s = self.rig.settings
         s.profile.update(zoom="alt", zoom_speed="fast")
@@ -100,9 +164,11 @@ class PinchTest(unittest.TestCase):
         again = Settings(s.path).profile
         self.assertEqual((again["zoom"], again["zoom_speed"]), ("auto", "normal"))
         self.assertEqual(usual_zoom(""), "ctrl")
+        self.assertEqual((usual_drag("PhotoCraft.exe"), usual_drag("mspaint.exe")), ("middle", "scroll"))
 
     def test_damaged(self):
-        for line in (b"Z 1 1 0.5 0.5", b"Z 1 1 0.5 0.5 0", b"Z 1 1 0.5 9 10000", b"Z 1 1 0.5 0.5 1.5"):
+        for line in (b"Z 1 1 0.5 0.5", b"Z 1 1 0.5 0.5 0", b"Z 1 1 0.5 9 10000", b"Z 1 1 0.5 0.5 1.5",
+                     b"G 1 1 0.5 0.5", b"G 1 1 0.5 0.5 fly"):
             with self.assertRaises(p.ProtocolError):
                 p.parse(line)
 

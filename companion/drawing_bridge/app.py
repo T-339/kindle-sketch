@@ -199,6 +199,11 @@ class App:
         self.speed_box.pack(side="left", padx=8)
         self.speed_box.bind("<<ComboboxSelected>>", self.change_zoom)
 
+        ttk.Label(options, text="Two-finger drag").grid(row=5, column=0, sticky="w", pady=4)
+        self.drag_box = ttk.Combobox(options, state="readonly", width=28, font=("Segoe UI", 11))
+        self.drag_box.grid(row=5, column=1, sticky="w", padx=10)
+        self.drag_box.bind("<<ComboboxSelected>>", self.change_zoom)
+
         ttk.Label(page, text="3.  Press Start drawing", style="Head.TLabel").pack(
             anchor="w", pady=(18, 0))
         ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left", text=(
@@ -276,7 +281,7 @@ class App:
             "Between strokes, these should match: tablet started and ended, finger down and up, "
             "mouse pressed and released. The first pair that differs shows where the fault is."
         )).pack(anchor="w", pady=(2, 8))
-        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=19, selectmode="none")
+        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=12, selectmode="none")
         self.table.column("#0", width=420)
         self.table.column("value", width=120, anchor="e")
         self.table.pack(fill="x")
@@ -400,9 +405,13 @@ class App:
                 text = ("An area of %s inside %s, marked with an older version. Set it up again and it "
                         "will fill the tablet and follow the window's size." % (size, profile["exe"]))
         self.where.configure(text=text)
-        automatic = "Automatic"
+        automatic = drag = "Automatic"
         if profile["kind"] == "window":
             automatic += " (%s)" % self.ZOOMS[store.usual_zoom(profile["exe"])]
+            drag += " (%s)" % self.DRAGS[store.usual_drag(profile["exe"])].lower()
+        self.drag_box.configure(values=[drag] + list(self.DRAGS.values()))
+        self.drag_box.current(0 if profile["drag"] == "auto"
+                              else 1 + list(self.DRAGS).index(profile["drag"]))
         self.zoom_box.configure(values=[automatic] + list(self.ZOOMS.values()))
         self.zoom_box.current(0 if profile["zoom"] == "auto"
                               else 1 + list(self.ZOOMS).index(profile["zoom"]))
@@ -435,11 +444,13 @@ class App:
         self.settings.save()
 
     ZOOMS = {"ctrl": "Ctrl + wheel", "alt": "Alt + wheel", "wheel": "Wheel"}
+    DRAGS = {"middle": "Middle mouse button", "scroll": "Scrolling"}
 
     def change_zoom(self, event=None):
         self.settings.profile["zoom"] = (["auto"] + list(self.ZOOMS))[self.zoom_box.current()]
         self.settings.profile["zoom_speed"] = self.speed_box.get().lower()
-        for box in (self.zoom_box, self.speed_box):
+        self.settings.profile["drag"] = (["auto"] + list(self.DRAGS))[self.drag_box.current()]
+        for box in (self.zoom_box, self.speed_box, self.drag_box):
             box.selection_clear()
         self.settings.save()
 

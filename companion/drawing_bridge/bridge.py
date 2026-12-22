@@ -9,12 +9,13 @@ from . import mapping, winapi
 from .injector import Injector, RecordingMouse
 from .mapping import Rect
 from .server import BridgeServer
-from .settings import ZOOM_KEYS, ZOOM_SPEEDS, usual_zoom
+from .settings import ZOOM_KEYS, ZOOM_SPEEDS, usual_drag, usual_zoom
 from .tracker import StrokeTracker
 
 log = logging.getLogger("bridge")
 
 USUAL_TABLET = (1196, 800)      # until one has connected
+SCROLL_STEP = 50                # pixels that programs usually move for one step of the wheel
 NOT_MARKED = "No drawing area marked yet"
 
 
@@ -34,7 +35,8 @@ class Bridge:
         self._tablet = USUAL_TABLET
         self._hover_at, self._hover_aim = -1.0, None
         self._zoom_key, self._zoom_sum = None, 0.0
-        self.zoom_steps = 0
+        self.zoom_steps = self.pans = 0
+        self._pan_from = None        # where the wheel has brought the page; None: middle button
         self._lock = threading.RLock()
         if backend is None:
             backend = winapi.WindowsMouse() if winapi.IS_WINDOWS else RecordingMouse()
@@ -247,7 +249,7 @@ class Bridge:
         self._tablet = (hello.width, hello.height)
         self.showing = "page"
         self.pictures, self.picture_cost = 0, (0.0, 0)
-        self._zoom_key, self.zoom_steps = None, 0
+        self._zoom_key, self.zoom_steps, self.pans = None, 0, 0
         self.injector.presses = self.injector.releases = self.injector.errors = 0
 
     def disconnected(self, reason):
@@ -288,6 +290,40 @@ class Bridge:
                 self._zoom_sum -= steps * step
                 self.zoom_steps += abs(steps)
                 self.injector.wheel(self._zoom_key, steps)
+
+    def pan_start(self, x, y):
+        """Two fingers take hold of the page."""
+        spot = self._locate(x, y)
+        if spot is None:
+            return False
+        px, py, self._part, self._target = spot
+        way = self.settings.profile["drag"]
+        if way == "auto":
+            way = usual_drag(winapi.program_at(px, py))
+        self.pans += 1
+        if way == "middle":
+            self._pan_from = None
+            self.injector.grab(px, py)
+        else:
+            self._pan_from = [px, py]
+            self.injector.hover(px, py)
+        return True
+
+    def pan_move(self, x, y):
+        px, py = mapping.to_screen(x, y, self._part, self._target)
+        if self._pan_from is None:
+            self.injector.move(px, py)
+            return
+        right = int((px - self._pan_from[0]) / SCROLL_STEP)
+        down = int((py - self._pan_from[1]) / SCROLL_STEP)
+        if right or down:
+            self._pan_from[0] += right * SCROLL_STEP
+            self._pan_from[1] += down * SCROLL_STEP
+            self.injector.scroll(-right, down)      # the page follows the fingers
+
+    def pan_end(self):
+        if self._pan_from is None:
+            self.injector.up()
 
     def hover(self, x, y):
         now = time.monotonic()
@@ -353,6 +389,7 @@ class Bridge:
             ("PC received: moves", s["moves"]),
             ("Clicks in Move mode", s["clicks"]),
             ("Pinch: steps of the mouse wheel", self.zoom_steps),
+            ("Page moved with two fingers", self.pans),
             ("Mouse pressed", self.injector.presses),
             ("Mouse released", self.injector.releases),
             ("Strokes not drawn (paused, outside, covered)", s["blocked"]),

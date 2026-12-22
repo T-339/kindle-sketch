@@ -14,6 +14,15 @@ ZOOM_SPEEDS = {"slow": 1.4, "normal": 1.2, "fast": 1.1}     # pinch this far for
 _KNOWN = (("photocraft", "alt"), ("photoshop", "alt"), ("illustrator", "alt"), ("krita", "wheel"))
 
 
+# How programs move the page: dragging with the middle button, or the wheel in both directions.
+DRAGS = ("middle", "scroll")
+_MIDDLE = ("photocraft", "krita", "gimp", "inkscape", "paintdotnet")
+
+
+def usual_drag(exe):
+    return "middle" if any(name in exe.lower() for name in _MIDDLE) else "scroll"
+
+
 def usual_zoom(exe):
     return next((zoom for name, zoom in _KNOWN if name in exe.lower()), "ctrl")
 
@@ -40,7 +49,7 @@ def new_profile(kind="screen"):
     """
     return {"kind": kind, "monitor": 0, "rect": None, "exe": "", "class": "",
             "client": None, "fill": False, "keep_shape": True, "nudge": [0, 0],
-            "zoom": "auto", "zoom_speed": "normal"}
+            "zoom": "auto", "zoom_speed": "normal", "drag": "auto"}
 
 
 def _good_profile(p):
@@ -62,6 +71,8 @@ def _good_profile(p):
         clean["zoom"] = "auto"
     if clean["zoom_speed"] not in ZOOM_SPEEDS:
         clean["zoom_speed"] = "normal"
+    if clean["drag"] not in DRAGS:
+        clean["drag"] = "auto"
     clean["fill"] = clean["fill"] is True and (clean["kind"] == "area" or bool(clean["client"]))
     return clean
 

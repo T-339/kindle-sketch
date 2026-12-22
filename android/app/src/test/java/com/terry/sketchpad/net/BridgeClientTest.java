@@ -257,6 +257,45 @@ public class BridgeClientTest implements BridgeClient.Listener {
         assertEquals(2, total, 0.001);
     }
 
+    @Test public void movingThePage() throws Exception {
+        connect();
+        send("CAN 00ff move picture zoom pan");
+        for (int i = 0; i < 400 && !client.canZoom(); i++) {
+            Thread.sleep(5);
+        }
+        readUntil("V");
+        client.pan(0, 0.9f, 0.9f);              // nothing was taken hold of
+        client.panEnd(0, 0.9f, 0.9f);
+        client.panStart(0, 0.25f, 0.5f);
+        client.pan(0, 0.3f, 0.5f);
+        client.pan(0, 0.35f, 0.5f);
+        client.panEnd(0, 0.5f, 0.5f);
+        client.panEnd(0, 0.9f, 0.9f);
+        client.click(0, 0.1f, 0.1f);
+        List<String> lines = readUntil("K");
+        assertTrue(lines.get(0), lines.get(0).matches("G \\d+ \\d+ 0.25000 0.50000 start"));
+        String beforeEnd = lines.get(lines.size() - 3);
+        assertTrue(beforeEnd, beforeEnd.matches("G \\d+ \\d+ 0.35000 0.50000 move"));
+        String end = lines.get(lines.size() - 2);
+        assertTrue(end, end.matches("G \\d+ \\d+ 0.50000 0.50000 end"));
+    }
+
+    @Test public void newSizeIsTold() throws Exception {
+        client.setSurfaceSize(1280, 752);
+        client.setSurfaceSize(1280, 800);
+        connect();
+        client.setSurfaceSize(1280, 800);       // the same: the connection stays
+        client.down(0, 0.1f, 0.1f, 1f);
+        readUntil("D");
+        client.setSurfaceSize(1196, 800);
+        Socket old = peer;
+        peer = server.accept();
+        peer.setSoTimeout(5000);
+        in = new BufferedReader(new InputStreamReader(peer.getInputStream(), "US-ASCII"));
+        assertEquals("HELLO 1 id 1196 800 My%20tablet", in.readLine());
+        old.close();
+    }
+
     @Test public void silentPcIsNoticed() throws Exception {
         connect();
         long start = System.currentTimeMillis();

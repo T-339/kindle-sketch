@@ -11,12 +11,14 @@ class StrokeTracker:
     up(x, y, reason). x and y may be None in up() when no position is known.
     It is guaranteed to see DOWN, MOVE*, UP and nothing else, whatever arrives.
     hover(x, y), click(x, y) and zoom(x, y, scale) only ever come between strokes.
+    So does pan_start(x, y) -> bool, pan_move(x, y)*, pan_end(); it always gets its end.
     """
 
     def __init__(self, output):
         self._output = output
         self._lock = threading.RLock()
         self._active = None      # stroke id with the button held
+        self._panning = False
         self._last_seq = 0
         self._last_stroke = -1   # highest stroke id seen in a D
         self.last_ms = 0         # tablet's time stamp of the newest touch
@@ -37,6 +39,10 @@ class StrokeTracker:
     def release(self, reason, x=None, y=None):
         """Let go of the button if it is held. Safe to call at any time."""
         with self._lock:
+            if self._panning:
+                self._panning = False
+                self._output.pan_end()
+                return True
             if self._active is None:
                 return False
             self._active = None
@@ -101,6 +107,19 @@ class StrokeTracker:
                 self.release("two fingers")
                 self._output.zoom(event.x, event.y, event.scale)
                 self.last_ms = event.ms
+
+    def pan(self, event):
+        with self._lock:
+            if not self.sequence(event.seq):
+                return
+            if event.phase == "start":
+                self.release("two fingers")
+                self._panning = self._output.pan_start(event.x, event.y)
+            elif self._panning:
+                self._output.pan_move(event.x, event.y)
+                if event.phase == "end":
+                    self.release("up")
+            self.last_ms = event.ms
 
     def _down(self, event):
         self.stats["downs"] += 1

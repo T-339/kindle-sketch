@@ -318,7 +318,7 @@ public class ScreensTest {
             String line = in.readLine();
             if (line.startsWith("HELLO")) {
                 lines.add(line);
-                s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture zoom\n"
+                s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture zoom pan\n"
                         + "AREA 0.00000 0.00000 1.00000 1.00000\nSTATE drawing No+drawing+area+marked+yet\n").getBytes());
                 while ((line = in.readLine()) != null) {
                     if (line.startsWith("P")) {
@@ -509,6 +509,23 @@ public class ScreensTest {
                 assertEquals("V", pc.kinds());
             }
         }
+        // Side by side they move the page.
+        gestureStart = clock += 2000;
+        fingers(a, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0);
+        fingers(a, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 600, 400, 800, 400);
+        for (int i = 1; i <= 10; i++) {
+            fingers(a, MotionEvent.ACTION_MOVE, 2, 600 + 20 * i, 400 + 10 * i, 800 + 21 * i, 400 + 9 * i);
+        }
+        look(a, "live-drag");
+        fingers(a, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 800, 500, 1010, 490);
+        fingers(a, MotionEvent.ACTION_UP, 1, 800, 500, 0, 0);
+        Thread.sleep(150);
+        String firstG = pc.lines.get(0), lastG = pc.lines.get(pc.lines.size() - 1);
+        assertTrue(firstG, firstG.endsWith(" start") && lastG.endsWith(" end"));
+        assertEquals((700 - 84) / 1196f, Float.parseFloat(firstG.split(" ")[3]), 0.0001f);
+        assertEquals((905 - 84) / 1196f, Float.parseFloat(lastG.split(" ")[3]), 0.0001f);
+        assertEquals("G", pc.kinds());
+
         // A finger that is held still draws its dot, and a second one is then ignored.
         gestureStart = clock += 2000;
         fingers(a, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0);

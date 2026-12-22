@@ -78,6 +78,10 @@ While drawing is started, the tablet shows a live picture of the PC.
   programs differ in the key they want. Automatic knows PhotoCraft, Photoshop,
   Illustrator and Krita, and uses Ctrl + wheel for the rest. Too fast or too
   slow? Change the box beside it.
+* DRAG with two fingers side by side to move the page. Each time you put two
+  fingers down it is either a pinch or a drag, so the page does not slide while
+  you zoom. Lift them to change. If the page does not move, change "Two-finger
+  drag" on the Set up page.
 * "No drawing area marked yet" means that the tablet covers the whole screen, so
   everything is small. Do step 8 of Part 3. Tap the message to read more.
 * The small button below it chooses what you see: the page or the whole

@@ -87,7 +87,8 @@ if IS_WINDOWS:
              ctypes.POINTER(w.DWORD))
 
 MOVE, ABSOLUTE, VIRTUALDESK = 0x0001, 0x8000, 0x4000
-WHEEL = 0x0800
+WHEEL, SIDEWAYS_WHEEL = 0x0800, 0x1000
+MIDDLE_DOWN, MIDDLE_UP = 0x0020, 0x0040
 KEYS = {"ctrl": (0xA2, 0x1D), "alt": (0xA4, 0x38)}     # the left ones: virtual key, scan code
 LEFT_DOWN, LEFT_UP, RIGHT_DOWN, RIGHT_UP = 0x0002, 0x0004, 0x0008, 0x0010
 
@@ -137,9 +138,10 @@ class WindowsMouse:
             raise OSError("Windows refused the drawing input. If the drawing program runs "
                           "as administrator, run this program as administrator too.")
 
-    def press(self, x, y):
+    def press(self, x, y, middle=False):
         swapped = user32.GetSystemMetrics(23)
-        self._down, self._up = (RIGHT_DOWN, RIGHT_UP) if swapped else (LEFT_DOWN, LEFT_UP)
+        self._down, self._up = ((MIDDLE_DOWN, MIDDLE_UP) if middle else
+                                (RIGHT_DOWN, RIGHT_UP) if swapped else (LEFT_DOWN, LEFT_UP))
         ax, ay = self._position(x, y)
         # One event, not a move followed by a press: under load something else could move the
         # cursor in between, and the stroke would start in the wrong place.
@@ -159,10 +161,11 @@ class WindowsMouse:
             self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK | self._up))
 
 
-    def wheel(self, steps):
+    def wheel(self, steps, sideways=False):
         inputs = (INPUT * 1)()
         inputs[0].type = 0
-        inputs[0].mi = MOUSEINPUT(0, 0, (120 * steps) & 0xFFFFFFFF, WHEEL, 0, 0)
+        inputs[0].mi = MOUSEINPUT(0, 0, (120 * steps) & 0xFFFFFFFF,
+                                  SIDEWAYS_WHEEL if sideways else WHEEL, 0, 0)
         self._put_in(inputs)
 
     def key(self, name, down):

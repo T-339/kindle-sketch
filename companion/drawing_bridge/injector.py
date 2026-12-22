@@ -7,7 +7,7 @@ from collections import deque
 
 class Injector:
     """Feeds a mouse backend: press(x, y), drag(x, y), release(x, y or None), hover(x, y),
-    wheel(steps) and key(name, down).
+    wheel(steps, sideways) and key(name, down). press() has an option for the middle button.
 
     MIN_UP keeps the button up for a moment between strokes. Two strokes can
     arrive in one network packet; without the pause a program that samples the
@@ -30,6 +30,7 @@ class Injector:
         self._device = threading.RLock()   # held while touching the real mouse
         self._generation = 0
         self._held = False
+        self._grabbing = False     # held is the middle button
         self._key = ""             # key held for the wheel
         self._key_until = 0.0
         self._released_at = -1.0
@@ -56,6 +57,13 @@ class Injector:
     def hover(self, x, y):
         """Move the cursor without a button."""
         self._put(("hover", x, y))
+
+    def grab(self, x, y):
+        """Press the middle button. move() and up() work as in a stroke."""
+        self._put(("grab", x, y))
+
+    def scroll(self, right, up):
+        self._put(("scroll", right, up))
 
     def wheel(self, key, steps):
         """Turn the wheel where the cursor is, with "ctrl", "alt" or no key ("") held."""
@@ -116,7 +124,7 @@ class Injector:
                 with self._device:
                     self._release_key()
                 continue
-            if action[0] == "down":
+            if action[0] in ("down", "grab"):
                 pause = self._released_at + self.MIN_UP - self._clock()
                 if pause > 0:
                     self._sleep(pause)
@@ -143,12 +151,20 @@ class Injector:
             return
         if kind != "hover":
             self._release_key()   # a stroke with Alt or Ctrl held means something else
-        if kind == "down":
+        if kind in ("down", "grab"):
             if self._held:
                 self._release(None, None)
             self._held = True      # set first: if press() half-fails we still release
-            self._backend.press(x, y)
-            self.presses += 1
+            self._grabbing = kind == "grab"
+            if self._grabbing:
+                self._backend.press(x, y, middle=True)
+            else:
+                self._backend.press(x, y)
+                self.presses += 1
+        elif kind == "scroll":
+            for steps, sideways in ((x, True), (y, False)):
+                for _ in range(0 if self._held else abs(steps)):
+                    self._backend.wheel(1 if steps > 0 else -1, sideways)
         elif kind == "move":
             if self._held:
                 self._backend.drag(x, y)
@@ -196,7 +212,7 @@ class Injector:
                 return             # still held: the next abort() tries again
         self._held = False
         self._released_at = self._clock()
-        self.releases += 1
+        self.releases += not self._grabbing
 
 
 class RecordingMouse:
@@ -205,8 +221,8 @@ class RecordingMouse:
     def __init__(self):
         self.events = []
 
-    def press(self, x, y):
-        self.events.append(("press", x, y))
+    def press(self, x, y, middle=False):
+        self.events.append(("press", x, y) + (("middle",) if middle else ()))
 
     def drag(self, x, y):
         self.events.append(("drag", x, y))
@@ -217,8 +233,8 @@ class RecordingMouse:
     def hover(self, x, y):
         self.events.append(("hover", x, y))
 
-    def wheel(self, steps):
-        self.events.append(("wheel", steps))
+    def wheel(self, steps, sideways=False):
+        self.events.append(("sideways" if sideways else "wheel", steps))
 
     def key(self, name, down):
         self.events.append(("key", name, down))

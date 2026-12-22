@@ -15,6 +15,7 @@ Ping = namedtuple("Ping", "seq ms started ended")
 Bye = namedtuple("Bye", "")
 Show = namedtuple("Show", "seq ms what")          # which part of the PC the tablet looks at
 Zoom = namedtuple("Zoom", "seq ms x y scale")      # two fingers; scale 1 begins a new pinch
+Pan = namedtuple("Pan", "seq ms x y phase")         # two fingers that move together
 Picture = namedtuple("Picture", "version token")   # first line of the picture connection
 
 
@@ -59,6 +60,8 @@ def parse(line):
             raise ProtocolError("bad scale")
         return Zoom(_int(args[0]), _int(args[1]), _unit(args[2], 0.01), _unit(args[3], 0.01),
                     scale / 10000)
+    if kind == "G" and len(args) == 5 and args[4] in ("start", "move", "end"):
+        return Pan(_int(args[0]), _int(args[1]), _unit(args[2], 0.01), _unit(args[3], 0.01), args[4])
     if kind == "V" and len(args) == 3 and args[2] in ("page", "window"):
         return Show(_int(args[0]), _int(args[1]), args[2])
     if kind == "PICTURE" and len(args) == 2:

@@ -16,6 +16,7 @@ Free text is percent-encoded.
 | `H <seq> <ms> <x> <y>` | Move the cursor without a button |
 | `K <seq> <ms> <x> <y>` | Click |
 | `Z <seq> <ms> <x> <y> <scale>` | Two fingers. 10000 begins a pinch at that point; after that, how much the distance grew since the last `Z`, times 10000. Only if `CAN` says `zoom` |
+| `G <seq> <ms> <x> <y> <start\|move\|end>` | Two fingers take hold of the page, move it and let go. Only if `CAN` says `pan` |
 | `V <seq> <ms> <page\|window>` | What the surface stands for from now on |
 | `P <seq> <ms> <strokesStarted> <strokesEnded>` | Heartbeat, every 400 ms |
 | `BYE` | Tablet is closing the connection on purpose |
@@ -30,7 +31,7 @@ Free text is percent-encoded.
 | Message | Meaning |
 |---|---|
 | `WELCOME 1 <pcName>` | Accepted |
-| `CAN <token> move picture zoom` | This PC knows `H`, `K`, `V` and the picture. The tablet must not use them without it |
+| `CAN <token> move picture zoom pan` | This PC knows `H`, `K`, `V` and the picture. The tablet must not use them without it |
 | `REFUSE <reason>` | Not accepted, then closed |
 | `STATE <pending\|paused\|drawing\|blocked> <detail>` | What touches do now. With `drawing`, the detail is a remark that can be shown |
 | `AREA <left> <top> <right> <bottom>` | Part of the tablet that is in use, 0..1 |

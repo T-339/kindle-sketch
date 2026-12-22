@@ -254,7 +254,7 @@ class _Session:
         log.info("Tablet connected: %s at %s (%dx%d)", hello.name, self.peer,
                  hello.width, hello.height)
         self.send("WELCOME", p.VERSION, p.text(server.pc_name))
-        self.send("CAN", self.token, "move", "picture", "zoom")
+        self.send("CAN", self.token, "move", "picture", "zoom", "pan")
         self.send_state()
         return True
 
@@ -291,6 +291,8 @@ class _Session:
             tracker.touch(message)
         elif isinstance(message, p.Zoom):
             tracker.zoom(message)
+        elif isinstance(message, p.Pan):
+            tracker.pan(message)
         elif isinstance(message, p.Ping):
             if tracker.sequence(message.seq):
                 self.server.tablet_counts = (message.started, message.ended)

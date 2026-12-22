@@ -98,6 +98,7 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         root.addView(pill, lp);
         root.addView(buildPanel(), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         setContentView(root);
+        Theme.goFullScreen(this);       // before anything is measured
         placeBar();
         showMode();
         wanted = !preferences().getString("host", "").isEmpty() && preferences().getBoolean("wanted", false);

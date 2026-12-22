@@ -32,6 +32,13 @@ public final class Protocol {
             out.append('\n');
             return;
         }
+        if (kind == 'g' || kind == 'G' || kind == 'e') {    // two fingers move the page
+            out.append("G ").append(seq).append(' ').append(ms);
+            appendUnit(out.append(' '), x);
+            appendUnit(out.append(' '), y);
+            out.append(kind == 'g' ? " start\n" : kind == 'G' ? " move\n" : " end\n");
+            return;
+        }
         if (kind == 'Z') {              // two fingers; the pressure field holds the scale
             out.append("Z ").append(seq).append(' ').append(ms);
             appendUnit(out.append(' '), x);

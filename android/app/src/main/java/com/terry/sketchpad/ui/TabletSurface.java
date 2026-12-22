@@ -25,7 +25,7 @@ import java.util.List;
 /**
  * The surface of tablet mode. Shows the live picture of the PC and sends what
  * the finger does: strokes when the pen is down, cursor moves and clicks when not.
- * Two fingers zoom.
+ * Two fingers zoom and move the page.
  */
 public final class TabletSurface extends View implements StrokePointer.Listener, Pinch.Listener, PictureSink {
     public static final int BACK = Color.rgb(0x12, 0x16, 0x1b);
@@ -73,7 +73,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     public TabletSurface(Context context, BridgeClient client) {
         super(context);
         this.client = client;
-        pinch = new Pinch(this, Theme.dp(context, 24));
+        pinch = new Pinch(this, Theme.dp(context, 24), Theme.dp(context, 10));
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
@@ -215,21 +215,40 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
         return client.canZoom() && (!stroking || !heldBack.isEmpty());
     }
 
-    @Override public void onPinchStart(long time, float px, float py) {
+    @Override public void onTwoFingers(long time) {
         if (stroking) {
             ink.dropLastStroke();
             forgetHeldBack();
         }
         pointer.cancel(time);
         if (hasPicture()) {
-            ink.clear();                    // it would stay behind while the picture grows
+            ink.clear();                    // it would stay behind when the picture changes
         }
+        invalidate();
+    }
+
+    @Override public void onDragStart(long time, float px, float py) {
+        x = px;
+        y = py;
+        client.panStart(time, unitX(), unitY());
+    }
+
+    @Override public void onDrag(long time, float px, float py) {
+        x = px;
+        y = py;
+        client.pan(time, unitX(), unitY());
+    }
+
+    @Override public void onDragEnd(long time) {
+        client.panEnd(time, unitX(), unitY());
+    }
+
+    @Override public void onPinchStart(long time, float px, float py) {
         x = px;
         y = py;
         pinchX = unitX();
         pinchY = unitY();
         client.zoomStart(time, pinchX, pinchY);
-        invalidate();
     }
 
     @Override public void onPinch(long time, float scale) {
@@ -260,6 +279,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     }
 
     public void endTouch() {
+        pinch.cancel(SystemClock.uptimeMillis());
         pointer.cancel(SystemClock.uptimeMillis());
     }
 
