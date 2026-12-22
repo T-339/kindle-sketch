@@ -10,7 +10,7 @@ class StrokeTracker:
     The output needs down(x, y, pressure) -> bool, move(x, y, pressure) and
     up(x, y, reason). x and y may be None in up() when no position is known.
     It is guaranteed to see DOWN, MOVE*, UP and nothing else, whatever arrives.
-    hover(x, y) and click(x, y) only ever come between strokes.
+    hover(x, y), click(x, y) and zoom(x, y, scale) only ever come between strokes.
     """
 
     def __init__(self, output):
@@ -94,6 +94,13 @@ class StrokeTracker:
                 self.stats["cancels"] += 1
                 self.release("cancelled on tablet")
             self.last_ms = event.ms
+
+    def zoom(self, event):
+        with self._lock:
+            if self.sequence(event.seq):
+                self.release("two fingers")
+                self._output.zoom(event.x, event.y, event.scale)
+                self.last_ms = event.ms
 
     def _down(self, event):
         self.stats["downs"] += 1

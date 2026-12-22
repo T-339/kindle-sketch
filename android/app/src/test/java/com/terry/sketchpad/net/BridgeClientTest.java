@@ -1,6 +1,7 @@
 package com.terry.sketchpad.net;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.After;
@@ -214,6 +215,8 @@ public class BridgeClientTest implements BridgeClient.Listener {
             Thread.sleep(5);
         }
         assertTrue(readUntil("V").get(0).endsWith(" page"));
+        assertFalse(client.canZoom());
+        client.zoomStart(0, 0.5f, 0.5f);    // this PC would not understand it
         client.hover(0, 0.25f, 0.5f);
         client.click(0, 0.25f, 0.5f);
         List<String> lines = readUntil("K");
@@ -229,6 +232,29 @@ public class BridgeClientTest implements BridgeClient.Listener {
         lines = readUntil("V");
         assertEquals("C", lines.get(1).substring(0, 1));
         assertTrue(lines.get(2).endsWith(" window"));
+    }
+
+    @Test public void pinch() throws Exception {
+        connect();
+        send("CAN 00ff move picture zoom");
+        for (int i = 0; i < 400 && !client.canZoom(); i++) {
+            Thread.sleep(5);
+        }
+        readUntil("V");
+        client.down(0, 0.1f, 0.1f, 1f);
+        client.zoomStart(0, 0.25f, 0.5f);
+        client.zoom(0, 0.25f, 0.5f, 1.25f);
+        client.zoom(0, 0.25f, 0.5f, 0.8f);
+        client.zoom(0, 0.25f, 0.5f, 2f);
+        client.click(0, 0.1f, 0.1f);
+        List<String> lines = readUntil("K");
+        assertTrue(lines.get(1).startsWith("C "));
+        assertTrue(lines.get(2), lines.get(2).matches("Z \\d+ \\d+ 0.25000 0.50000 10000"));
+        double total = 1;
+        for (String l : lines.subList(3, lines.size() - 1)) {
+            total *= Integer.parseInt(l.split(" ")[5]) / 10000.0;
+        }
+        assertEquals(2, total, 0.001);
     }
 
     @Test public void silentPcIsNoticed() throws Exception {

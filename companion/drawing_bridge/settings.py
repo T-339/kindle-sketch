@@ -8,6 +8,15 @@ from .launcher import is_good
 
 WHOLE_SCREEN = "Whole screen"
 
+# What makes programs zoom: the key held while the mouse wheel turns ("" for none).
+ZOOM_KEYS = {"ctrl": "ctrl", "alt": "alt", "wheel": ""}
+ZOOM_SPEEDS = {"slow": 1.4, "normal": 1.2, "fast": 1.1}     # pinch this far for one wheel step
+_KNOWN = (("photocraft", "alt"), ("photoshop", "alt"), ("illustrator", "alt"), ("krita", "wheel"))
+
+
+def usual_zoom(exe):
+    return next((zoom for name, zoom in _KNOWN if name in exe.lower()), "ctrl")
+
 
 def folder():
     if sys.platform == "win32":
@@ -30,7 +39,8 @@ def new_profile(kind="screen"):
     size it was marked in), and as much of it as has the tablet's shape is used.
     """
     return {"kind": kind, "monitor": 0, "rect": None, "exe": "", "class": "",
-            "client": None, "fill": False, "keep_shape": True, "nudge": [0, 0]}
+            "client": None, "fill": False, "keep_shape": True, "nudge": [0, 0],
+            "zoom": "auto", "zoom_speed": "normal"}
 
 
 def _good_profile(p):
@@ -48,6 +58,10 @@ def _good_profile(p):
             return None
     if clean["client"] is not None and not numbers(clean["client"], 2):
         return None
+    if clean["zoom"] not in ZOOM_KEYS:
+        clean["zoom"] = "auto"
+    if clean["zoom_speed"] not in ZOOM_SPEEDS:
+        clean["zoom_speed"] = "normal"
     clean["fill"] = clean["fill"] is True and (clean["kind"] == "area" or bool(clean["client"]))
     return clean
 

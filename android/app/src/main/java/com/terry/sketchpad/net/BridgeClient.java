@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -65,6 +66,7 @@ public final class BridgeClient {
     private volatile long pingSeq, pingSentAt;
     private volatile long startedAt;
     private volatile boolean canMove;       // the PC knows about hover, click and views
+    private volatile boolean canZoom;
     private boolean window;                 // what the PC should show: the whole program or the page
     private PictureClient pictures;
 
@@ -87,6 +89,8 @@ public final class BridgeClient {
 
     /** False on a PC with an older Drawing Bridge, which only understands strokes. */
     public boolean canMove() { return canMove; }
+
+    public boolean canZoom() { return canZoom; }
 
     /** Turns a time stamp of ours that the PC sent back into a time of this clock. */
     public long penTime(long ms) { return startedAt + ms; }
@@ -203,6 +207,31 @@ public final class BridgeClient {
         }
     }
 
+    /** Two fingers were put down, with their centre here. */
+    public void zoomStart(long ms, float x, float y) {
+        synchronized (lock) {
+            if (link == Link.CONNECTED && canZoom) {
+                endStroke('C', ms, 0, 0, 0);
+                put(new Item('Z', ms, x, y, 1));
+            }
+        }
+    }
+
+    /** @param scale how much further apart they are than at the last call */
+    public void zoom(long ms, float x, float y, float scale) {
+        synchronized (lock) {
+            if (link != Link.CONNECTED || !canZoom || strokeOpen) {
+                return;
+            }
+            Item last = queue.peekLast();
+            if (last != null && last.kind == 'Z' && last.pressure != 1) {
+                last.pressure *= scale;
+            } else {
+                put(new Item('Z', ms, x, y, scale));
+            }
+        }
+    }
+
     /** What the surface stands for: the whole program (true) or only the page. */
     public void showWindow(boolean window) {
         synchronized (lock) {
@@ -264,7 +293,7 @@ public final class BridgeClient {
                 strokeOpen = false;
                 state = detail = "";
                 roundTripMs = -1;
-                canMove = false;
+                canMove = canZoom = false;
                 if (link == Link.REFUSED) {
                     thread = null;
                 } else {
@@ -416,6 +445,7 @@ public final class BridgeClient {
             } else if (reply[0].equals("CAN") && reply.length > 1) {
                 synchronized (lock) {
                     canMove = true;
+                    canZoom = Arrays.asList(reply).contains("zoom");
                     showWindow(window);
                 }
                 if (pictures != null) {

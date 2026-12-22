@@ -318,7 +318,7 @@ public class ScreensTest {
             String line = in.readLine();
             if (line.startsWith("HELLO")) {
                 lines.add(line);
-                s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture\n"
+                s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture zoom\n"
                         + "AREA 0.00000 0.00000 1.00000 1.00000\nSTATE drawing No+drawing+area+marked+yet\n").getBytes());
                 while ((line = in.readLine()) != null) {
                     if (line.startsWith("P")) {
@@ -373,7 +373,7 @@ public class ScreensTest {
             synchronized (lines) {
                 for (String l : lines) {
                     char c = l.charAt(0);
-                    if (b.length() == 0 || b.charAt(b.length() - 1) != c || "KDUV".indexOf(c) >= 0) {
+                    if (b.length() == 0 || b.charAt(b.length() - 1) != c || "KDUVC".indexOf(c) >= 0) {
                         b.append(c);
                     }
                 }
@@ -486,9 +486,47 @@ public class ScreensTest {
         assertEquals("DMU", pc.kinds());
         assertNotNull("still Move after a hold", find(a.getWindow().getDecorView(), "Move mode"));
 
+        // Two fingers zoom. In Draw mode the first one must not leave a dot, even if it trembles.
+        for (String expected : new String[]{"HZ", "Z"}) {
+            for (int apart : new int[]{1, -1}) {
+                gestureStart = clock += 2000;
+                fingers(a, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0);
+                fingers(a, MotionEvent.ACTION_MOVE, 1, 602, 401, 0, 0);
+                fingers(a, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 602, 401, 900, 400);
+                for (int i = 1; i <= 10; i++) {
+                    fingers(a, MotionEvent.ACTION_MOVE, 2, 602 - 10 * i * apart, 401, 900 + 5 * i * apart, 400);
+                }
+                fingers(a, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 500, 401, 950, 400);
+                fingers(a, MotionEvent.ACTION_MOVE, 1, 300, 300, 0, 0);
+                fingers(a, MotionEvent.ACTION_UP, 1, 300, 300, 0, 0);
+                ShadowLooper.idleMainLooper(1000, java.util.concurrent.TimeUnit.MILLISECONDS);
+                assertEquals("pinch " + expected, expected, pc.kinds());
+            }
+            if (expected.equals("HZ")) {
+                clock += 2000;
+                touch(a, MotionEvent.ACTION_DOWN, mx, my);  // to Draw
+                touch(a, MotionEvent.ACTION_UP, mx, my);
+                assertEquals("V", pc.kinds());
+            }
+        }
+        // A finger that is held still draws its dot, and a second one is then ignored.
+        gestureStart = clock += 2000;
+        fingers(a, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0);
+        assertEquals("", pc.kinds());
+        ShadowLooper.idleMainLooper(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals("D", pc.kinds());
+        fingers(a, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 600, 400, 900, 400);
+        fingers(a, MotionEvent.ACTION_MOVE, 2, 620, 400, 950, 400);
+        fingers(a, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 620, 400, 950, 400);
+        fingers(a, MotionEvent.ACTION_UP, 1, 620, 400, 0, 0);
+        assertEquals("MU", pc.kinds());
+        touch(a, MotionEvent.ACTION_DOWN, 700, 500);        // a quick dot
+        touch(a, MotionEvent.ACTION_UP, 700, 500);
+        assertEquals("DMU", pc.kinds());
+
         press(a, "Change view");
         Thread.sleep(100);
-        assertTrue(pc.lines.get(0), pc.lines.get(0).endsWith(" page"));
+        assertTrue(pc.lines.get(0), pc.lines.get(0).endsWith(" window"));
         c.pause().stop().destroy();
         Thread.sleep(200);
         assertEquals("BYE", pc.lines.get(pc.lines.size() - 1));

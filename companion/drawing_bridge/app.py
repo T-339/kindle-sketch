@@ -188,6 +188,17 @@ class App:
         self.nudge_value = ttk.Label(self.nudge_buttons, style="Soft.TLabel")
         self.nudge_value.pack(side="left", padx=6)
 
+        ttk.Label(options, text="Pinch to zoom").grid(row=4, column=0, sticky="w", pady=4)
+        row = ttk.Frame(options)
+        row.grid(row=4, column=1, sticky="w", padx=10)
+        self.zoom_box = ttk.Combobox(row, state="readonly", width=28, font=("Segoe UI", 11))
+        self.zoom_box.pack(side="left")
+        self.zoom_box.bind("<<ComboboxSelected>>", self.change_zoom)
+        self.speed_box = ttk.Combobox(row, state="readonly", width=9, font=("Segoe UI", 11),
+                                      values=[s.capitalize() for s in store.ZOOM_SPEEDS])
+        self.speed_box.pack(side="left", padx=8)
+        self.speed_box.bind("<<ComboboxSelected>>", self.change_zoom)
+
         ttk.Label(page, text="3.  Press Start drawing", style="Head.TLabel").pack(
             anchor="w", pady=(18, 0))
         ttk.Label(page, style="Soft.TLabel", wraplength=680, justify="left", text=(
@@ -265,7 +276,7 @@ class App:
             "Between strokes, these should match: tablet started and ended, finger down and up, "
             "mouse pressed and released. The first pair that differs shows where the fault is."
         )).pack(anchor="w", pady=(2, 8))
-        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=18, selectmode="none")
+        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=19, selectmode="none")
         self.table.column("#0", width=420)
         self.table.column("value", width=120, anchor="e")
         self.table.pack(fill="x")
@@ -389,6 +400,13 @@ class App:
                 text = ("An area of %s inside %s, marked with an older version. Set it up again and it "
                         "will fill the tablet and follow the window's size." % (size, profile["exe"]))
         self.where.configure(text=text)
+        automatic = "Automatic"
+        if profile["kind"] == "window":
+            automatic += " (%s)" % self.ZOOMS[store.usual_zoom(profile["exe"])]
+        self.zoom_box.configure(values=[automatic] + list(self.ZOOMS.values()))
+        self.zoom_box.current(0 if profile["zoom"] == "auto"
+                              else 1 + list(self.ZOOMS).index(profile["zoom"]))
+        self.speed_box.set(profile["zoom_speed"].capitalize())
 
     def _changed(self):
         self.settings.save()
@@ -414,6 +432,15 @@ class App:
 
     def change_live(self):
         self.settings.live_picture = self.live.get()
+        self.settings.save()
+
+    ZOOMS = {"ctrl": "Ctrl + wheel", "alt": "Alt + wheel", "wheel": "Wheel"}
+
+    def change_zoom(self, event=None):
+        self.settings.profile["zoom"] = (["auto"] + list(self.ZOOMS))[self.zoom_box.current()]
+        self.settings.profile["zoom_speed"] = self.speed_box.get().lower()
+        for box in (self.zoom_box, self.speed_box):
+            box.selection_clear()
         self.settings.save()
 
     def change_fit(self):

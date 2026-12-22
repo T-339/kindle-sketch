@@ -32,6 +32,13 @@ public final class Protocol {
             out.append('\n');
             return;
         }
+        if (kind == 'Z') {              // two fingers; the pressure field holds the scale
+            out.append("Z ").append(seq).append(' ').append(ms);
+            appendUnit(out.append(' '), x);
+            appendUnit(out.append(' '), y);
+            out.append(' ').append(Math.max(100, Math.min(1000000, Math.round(pressure * 10000)))).append('\n');
+            return;
+        }
         out.append(kind).append(' ').append(seq).append(' ').append(stroke).append(' ').append(ms);
         if (kind != 'C') {
             appendUnit(out.append(' '), x);

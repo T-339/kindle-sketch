@@ -59,6 +59,13 @@ public final class InkTrail {
         return n > 0;
     }
 
+    /** Forgets the stroke that was begun last. */
+    public void dropLastStroke() {
+        while (count > 0 && !start[from + --count]) {
+            continue;
+        }
+    }
+
     public void clear() {
         from = count = 0;
     }

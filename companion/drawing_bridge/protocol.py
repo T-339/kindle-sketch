@@ -14,6 +14,7 @@ Touch = namedtuple("Touch", "kind seq stroke ms x y pressure")
 Ping = namedtuple("Ping", "seq ms started ended")
 Bye = namedtuple("Bye", "")
 Show = namedtuple("Show", "seq ms what")          # which part of the PC the tablet looks at
+Zoom = namedtuple("Zoom", "seq ms x y scale")      # two fingers; scale 1 begins a new pinch
 Picture = namedtuple("Picture", "version token")   # first line of the picture connection
 
 
@@ -52,6 +53,12 @@ def parse(line):
     if kind in ("H", "K") and len(args) == 4:
         return Touch(kind, _int(args[0]), 0, _int(args[1]),
                      _unit(args[2], 0.01), _unit(args[3], 0.01), 0.0)
+    if kind == "Z" and len(args) == 5:
+        scale = _int(args[4])
+        if not 100 <= scale <= 1000000:
+            raise ProtocolError("bad scale")
+        return Zoom(_int(args[0]), _int(args[1]), _unit(args[2], 0.01), _unit(args[3], 0.01),
+                    scale / 10000)
     if kind == "V" and len(args) == 3 and args[2] in ("page", "window"):
         return Show(_int(args[0]), _int(args[1]), args[2])
     if kind == "PICTURE" and len(args) == 2:

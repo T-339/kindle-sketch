@@ -1,6 +1,7 @@
 """Joins the parts together. No user interface in here."""
 
 import logging
+import math
 import threading
 import time
 
@@ -8,6 +9,7 @@ from . import mapping, winapi
 from .injector import Injector, RecordingMouse
 from .mapping import Rect
 from .server import BridgeServer
+from .settings import ZOOM_KEYS, ZOOM_SPEEDS, usual_zoom
 from .tracker import StrokeTracker
 
 log = logging.getLogger("bridge")
@@ -31,6 +33,8 @@ class Bridge:
         self._sent_part = None
         self._tablet = USUAL_TABLET
         self._hover_at, self._hover_aim = -1.0, None
+        self._zoom_key, self._zoom_sum = None, 0.0
+        self.zoom_steps = 0
         self._lock = threading.RLock()
         if backend is None:
             backend = winapi.WindowsMouse() if winapi.IS_WINDOWS else RecordingMouse()
@@ -243,6 +247,7 @@ class Bridge:
         self._tablet = (hello.width, hello.height)
         self.showing = "page"
         self.pictures, self.picture_cost = 0, (0.0, 0)
+        self._zoom_key, self.zoom_steps = None, 0
         self.injector.presses = self.injector.releases = self.injector.errors = 0
 
     def disconnected(self, reason):
@@ -263,6 +268,26 @@ class Bridge:
         if spot is not None:
             self.injector.down(*spot[:2])
             self.injector.up(*spot[:2])
+
+    def zoom(self, x, y, scale):
+        """Two fingers on the tablet, turned into steps of the mouse wheel."""
+        if scale == 1:                  # the start of a pinch
+            self._zoom_key, self._zoom_sum = None, 0.0
+            spot = self._locate(x, y)
+            if spot is not None:
+                self.injector.hover(*spot[:2])      # programs zoom around the cursor
+                way = self.settings.profile["zoom"]
+                if way == "auto":
+                    way = usual_zoom(winapi.program_at(*spot[:2]))
+                self._zoom_key = ZOOM_KEYS[way]
+        elif self._zoom_key is not None and self.drawing:
+            self._zoom_sum += math.log(scale)
+            step = math.log(ZOOM_SPEEDS[self.settings.profile["zoom_speed"]])
+            steps = int(self._zoom_sum / step + math.copysign(1e-6, self._zoom_sum))
+            if steps:
+                self._zoom_sum -= steps * step
+                self.zoom_steps += abs(steps)
+                self.injector.wheel(self._zoom_key, steps)
 
     def hover(self, x, y):
         now = time.monotonic()
@@ -327,6 +352,7 @@ class Bridge:
             ("PC received: cancelled", s["cancels"]),
             ("PC received: moves", s["moves"]),
             ("Clicks in Move mode", s["clicks"]),
+            ("Pinch: steps of the mouse wheel", self.zoom_steps),
             ("Mouse pressed", self.injector.presses),
             ("Mouse released", self.injector.releases),
             ("Strokes not drawn (paused, outside, covered)", s["blocked"]),

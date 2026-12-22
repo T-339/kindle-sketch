@@ -37,6 +37,16 @@ public class InkTrailTest {
         assertFalse(ink.startsStroke(5));
     }
 
+    @Test public void lastStrokeCanBeDropped() {
+        stroke(1, 5);
+        stroke(6, 9);
+        ink.dropLastStroke();
+        assertEquals(5, ink.size());
+        ink.dropLastStroke();
+        ink.dropLastStroke();
+        assertEquals(0, ink.size());
+    }
+
     @Test public void longUseStaysCorrectAndSmall() {
         for (int i = 0; i < 100000; i++) {
             ink.add(i, -i, i, i % 100 == 0);

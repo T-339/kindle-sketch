@@ -13,22 +13,28 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import com.terry.sketchpad.input.InkTrail;
+import com.terry.sketchpad.input.Pinch;
 import com.terry.sketchpad.input.StrokePointer;
 import com.terry.sketchpad.net.BridgeClient;
 import com.terry.sketchpad.net.PictureSink;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The surface of tablet mode. Shows the live picture of the PC and sends what
  * the finger does: strokes when the pen is down, cursor moves and clicks when not.
+ * Two fingers zoom.
  */
-public final class TabletSurface extends View implements StrokePointer.Listener, PictureSink {
+public final class TabletSurface extends View implements StrokePointer.Listener, Pinch.Listener, PictureSink {
     public static final int BACK = Color.rgb(0x12, 0x16, 0x1b);
     private static final long TAP_MS = 350, DOUBLE_TAP_MS = 450, STALE_INK_MS = 2000;
+    private static final long SECOND_FINGER_MS = 150;
 
     private final BridgeClient client;
     private final StrokePointer pointer = new StrokePointer(this);
+    private final Pinch pinch;
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint scaled = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Path path = new Path();
@@ -40,6 +46,16 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     private boolean pen = true;             // touching draws; otherwise it moves the cursor
     private boolean stroking;               // a stroke is being sent
     private boolean mayBeTap;
+    // The first moment of a stroke is kept back: it may turn out to be the first finger of a
+    // pinch, and that must not leave a dot on the PC. The line on the tablet does show at once.
+    private final List<float[]> heldBack = new ArrayList<float[]>();
+    private final List<Long> heldBackAt = new ArrayList<Long>();
+    private final Runnable sendHeldBack = new Runnable() {
+        @Override public void run() {
+            sendHeldBack();
+        }
+    };
+    private float pinchX, pinchY;
     private float x, y, downX, downY;
     private long downAt, clickAt;
     private float clickX, clickY;
@@ -57,6 +73,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     public TabletSurface(Context context, BridgeClient client) {
         super(context);
         this.client = client;
+        pinch = new Pinch(this, Theme.dp(context, 24));
         line.setStyle(Paint.Style.STROKE);
         line.setStrokeCap(Paint.Cap.ROUND);
         line.setStrokeJoin(Paint.Join.ROUND);
@@ -81,7 +98,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
         }
         pen = down;
         mayBeTap = false;
-        if (pointer.isDown()) {
+        if (pointer.isDown()) {             // not so during a pinch
             long now = SystemClock.uptimeMillis();
             if (down) {
                 startStroke(now);
@@ -188,8 +205,58 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     // ----- the finger -----
 
     @Override public boolean onTouchEvent(MotionEvent e) {
-        pointer.onTouchEvent(e);
+        if (!pinch.onTouchEvent(e)) {
+            pointer.onTouchEvent(e);
+        }
         return true;
+    }
+
+    @Override public boolean mayPinch() {
+        return client.canZoom() && (!stroking || !heldBack.isEmpty());
+    }
+
+    @Override public void onPinchStart(long time, float px, float py) {
+        if (stroking) {
+            ink.dropLastStroke();
+            forgetHeldBack();
+        }
+        pointer.cancel(time);
+        if (hasPicture()) {
+            ink.clear();                    // it would stay behind while the picture grows
+        }
+        x = px;
+        y = py;
+        pinchX = unitX();
+        pinchY = unitY();
+        client.zoomStart(time, pinchX, pinchY);
+        invalidate();
+    }
+
+    @Override public void onPinch(long time, float scale) {
+        client.zoom(time, pinchX, pinchY, scale);
+    }
+
+    private void forgetHeldBack() {
+        removeCallbacks(sendHeldBack);
+        heldBack.clear();
+        heldBackAt.clear();
+    }
+
+    private void holdBack(long time, float pressure) {
+        heldBack.add(new float[]{unitX(), unitY(), pressure});
+        heldBackAt.add(time);
+    }
+
+    private void sendHeldBack() {
+        for (int i = 0; i < heldBack.size(); i++) {
+            float[] p = heldBack.get(i);
+            if (i == 0) {
+                client.down(heldBackAt.get(i), p[0], p[1], p[2]);
+            } else {
+                client.move(heldBackAt.get(i), p[0], p[1], p[2]);
+            }
+        }
+        forgetHeldBack();
     }
 
     public void endTouch() {
@@ -211,7 +278,13 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
         } else {
             ink.clear();                    // without a picture the last stroke stays as a trace
         }
-        client.down(time, unitX(), unitY(), 1f);
+        forgetHeldBack();
+        holdBack(time, 1f);
+        if (client.canZoom()) {
+            postDelayed(sendHeldBack, SECOND_FINGER_MS);
+        } else {
+            sendHeldBack();
+        }
         ink.add(x, y, time, true);
         invalidate();
     }
@@ -219,6 +292,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     private void endStroke(long time) {
         if (stroking) {
             stroking = false;
+            sendHeldBack();
             client.up(time, unitX(), unitY(), 1f);
         }
     }
@@ -241,7 +315,16 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
         x = px;
         y = py;
         if (stroking) {
-            client.move(time, unitX(), unitY(), pressure);
+            if (heldBack.isEmpty()) {
+                client.move(time, unitX(), unitY(), pressure);
+            } else {
+                holdBack(time, pressure);
+                float[] start = heldBack.get(0);
+                if (Math.hypot(unitX() - start[0], (unitY() - start[1]) * getHeight() / getWidth())
+                        * getWidth() > Theme.dp(getContext(), 6)) {
+                    sendHeldBack();         // a line, not a finger waiting for the other one
+                }
+            }
             ink.add(x, y, time, false);
             repaintAround(oldX, oldY, x, y, 4);
         } else {
@@ -278,6 +361,7 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
 
     @Override public void onStrokeCancel(long time) {
         stroking = false;
+        forgetHeldBack();
         client.cancel(time);
         switchView();
         invalidate();

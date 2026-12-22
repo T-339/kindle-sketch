@@ -71,6 +71,13 @@ While drawing is started, the tablet shows a live picture of the PC.
 * Or HOLD it with your other hand: it works the other way for as long as you
   hold it. In Move, put the cursor in the right place, hold the button, and the
   pen starts right there. Let go and it stops. This also drags sliders.
+* PINCH with two fingers to zoom, in Draw and in Move. The drawing program zooms
+  around the spot between your fingers. Put both fingers down together, and keep
+  the drawing program in front on the PC.
+  Nothing happens, or it scrolls? On the Set up page change "Pinch to zoom":
+  programs differ in the key they want. Automatic knows PhotoCraft, Photoshop,
+  Illustrator and Krita, and uses Ctrl + wheel for the rest. Too fast or too
+  slow? Change the box beside it.
 * "No drawing area marked yet" means that the tablet covers the whole screen, so
   everything is small. Do step 8 of Part 3. Tap the message to read more.
 * The small button below it chooses what you see: the page or the whole

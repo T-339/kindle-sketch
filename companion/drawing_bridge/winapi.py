@@ -30,9 +30,13 @@ if IS_WINDOWS:
         _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("mouseData", w.DWORD),
                     ("dwFlags", w.DWORD), ("time", w.DWORD), ("dwExtraInfo", ULONG_PTR)]
 
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD), ("time", w.DWORD),
+                    ("extra", ULONG_PTR)]
+
     class INPUT(ctypes.Structure):
         class _U(ctypes.Union):
-            _fields_ = [("mi", MOUSEINPUT)]
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
         _anonymous_ = ("u",)
         _fields_ = [("type", w.DWORD), ("u", _U)]
 
@@ -83,6 +87,8 @@ if IS_WINDOWS:
              ctypes.POINTER(w.DWORD))
 
 MOVE, ABSOLUTE, VIRTUALDESK = 0x0001, 0x8000, 0x4000
+WHEEL = 0x0800
+KEYS = {"ctrl": (0xA2, 0x1D), "alt": (0xA4, 0x38)}     # the left ones: virtual key, scan code
 LEFT_DOWN, LEFT_UP, RIGHT_DOWN, RIGHT_UP = 0x0002, 0x0004, 0x0008, 0x0010
 
 
@@ -123,8 +129,11 @@ class WindowsMouse:
         for item, (dx, dy, flags) in zip(inputs, events):
             item.type = 0
             item.mi = MOUSEINPUT(dx, dy, 0, flags, 0, 0)
-        sent = user32.SendInput(len(events), inputs, ctypes.sizeof(INPUT))
-        if sent != len(events):
+        self._put_in(inputs)
+
+    @staticmethod
+    def _put_in(inputs):
+        if user32.SendInput(len(inputs), inputs, ctypes.sizeof(INPUT)) != len(inputs):
             raise OSError("Windows refused the drawing input. If the drawing program runs "
                           "as administrator, run this program as administrator too.")
 
@@ -148,6 +157,25 @@ class WindowsMouse:
         else:
             ax, ay = self._position(x, y)
             self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK | self._up))
+
+
+    def wheel(self, steps):
+        inputs = (INPUT * 1)()
+        inputs[0].type = 0
+        inputs[0].mi = MOUSEINPUT(0, 0, (120 * steps) & 0xFFFFFFFF, WHEEL, 0, 0)
+        self._put_in(inputs)
+
+    def key(self, name, down):
+        vk, scan = KEYS[name]
+        keys = [(vk, scan, 0)] if down else [(vk, scan, 2)]
+        if name == "alt" and not down:
+            # Alt on its own opens the menu bar. A key that does nothing in between prevents that.
+            keys = [(0xE8, 0, 0), (0xE8, 0, 2)] + keys
+        inputs = (INPUT * len(keys))()
+        for item, (code, scan, flags) in zip(inputs, keys):
+            item.type = 1
+            item.ki = KEYBDINPUT(code, scan, flags, 0, 0)
+        self._put_in(inputs)
 
 
 def monitors(fallback=(1280, 800)):
@@ -349,6 +377,12 @@ def owns_point(handle, x, y):
         return True
     top = user32.WindowFromPoint(w.POINT(x, y))
     return bool(top) and _pid(top) == _pid(handle)
+
+
+def program_at(x, y):
+    """Name of the program under a point of the screen, like "krita.exe"."""
+    top = user32.WindowFromPoint(w.POINT(x, y)) if IS_WINDOWS else None
+    return _exe(top) if top else ""
 
 
 def bring_to_front(handle):
