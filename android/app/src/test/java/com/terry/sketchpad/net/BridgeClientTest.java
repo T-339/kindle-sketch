@@ -1,0 +1,210 @@
+package com.terry.sketchpad.net;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.ArrayList;
+import java.util.List;
+
+/** The client against a scripted PC. */
+public class BridgeClientTest implements BridgeClient.Listener {
+    private ServerSocket server;
+    private BridgeClient client;
+    private Socket peer;
+    private BufferedReader in;
+
+    @Before public void open() throws IOException {
+        server = new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
+        server.setSoTimeout(5000);
+        client = new BridgeClient("id", "My tablet", this);
+        client.setSurfaceSize(1280, 800);
+    }
+
+    @After public void close() throws IOException {
+        client.stop();
+        server.close();
+        if (peer != null) {
+            peer.close();
+        }
+    }
+
+    @Override public void onBridgeChanged() {
+    }
+
+    private void accept(String reply) throws Exception {
+        peer = server.accept();
+        peer.setSoTimeout(5000);
+        in = new BufferedReader(new InputStreamReader(peer.getInputStream(), "US-ASCII"));
+        assertEquals("HELLO 1 id 1280 800 My%20tablet", in.readLine());
+        send(reply);
+    }
+
+    private void send(String line) throws IOException {
+        peer.getOutputStream().write((line + "\n").getBytes("US-ASCII"));
+    }
+
+    private void waitFor(BridgeClient.Link link) throws Exception {
+        for (int i = 0; i < 1000 && client.link() != link; i++) {
+            Thread.sleep(5);
+        }
+        assertEquals(link, client.link());
+    }
+
+    private void connect() throws Exception {
+        client.start("127.0.0.1", server.getLocalPort());
+        accept("WELCOME 1 Terry%20PC");
+        waitFor(BridgeClient.Link.CONNECTED);
+    }
+
+    /** Reads messages up to one of the given kind, checking the numbering on the way. */
+    private long seq;
+
+    private List<String> readUntil(String kind) throws IOException {
+        List<String> touches = new ArrayList<String>();
+        String line;
+        while ((line = in.readLine()) != null) {
+            if (!line.equals("BYE")) {
+                assertEquals("numbering in " + line, ++seq, Long.parseLong(line.split(" ")[1]));
+            }
+            if (!line.startsWith("P ")) {
+                touches.add(line);
+            }
+            if (line.startsWith(kind)) {
+                return touches;
+            }
+        }
+        throw new IOException("closed before " + kind);
+    }
+
+    @Test public void strokesHaveTheirOwnNumbers() throws Exception {
+        connect();
+        for (int n = 0; n < 3; n++) {
+            client.down(0, 0.1f, 0.2f, 1f);
+            client.move(0, 0.3f, 0.4f, 1f);
+            client.up(0, 0.5f, 1f, 1f);
+        }
+        for (int n = 1; n <= 3; n++) {
+            List<String> stroke = readUntil("U");
+            assertEquals(3, stroke.size());
+            for (String line : stroke) {
+                assertEquals(String.valueOf(n), line.split(" ")[2]);
+            }
+            assertTrue(stroke.get(0), stroke.get(0).endsWith("0.10000 0.20000 1.00000"));
+        }
+    }
+
+    @Test public void touchesWithoutConnectionAreNotSentLater() throws Exception {
+        client.down(0, 0.1f, 0.1f, 1f);
+        connect();
+        client.move(0, 0.2f, 0.2f, 1f);     // belongs to a stroke that began earlier
+        client.up(0, 0.2f, 0.2f, 1f);
+        client.down(0, 0.9f, 0.9f, 1f);
+        List<String> first = readUntil("D");
+        assertEquals(1, first.size());
+    }
+
+    @Test public void downWithoutUpCancelsTheOldStroke() throws Exception {
+        connect();
+        client.down(0, 0.1f, 0.1f, 1f);
+        client.down(0, 0.5f, 0.5f, 1f);
+        client.up(0, 0.5f, 0.5f, 1f);
+        client.up(0, 0.5f, 0.5f, 1f);       // a second lift is ignored
+        client.down(0, 0.5f, 0.5f, 1f);
+        StringBuilder order = new StringBuilder();
+        for (String line : readUntil("U")) {
+            order.append(line.charAt(0));
+        }
+        order.append(readUntil("D").size());
+        assertEquals("DCDU1", order.toString());
+    }
+
+    @Test public void stopEndsStrokeAndSaysGoodbye() throws Exception {
+        connect();
+        client.down(0, 0.1f, 0.1f, 1f);
+        client.stop();
+        List<String> all = readUntil("BYE");
+        assertEquals("D", all.get(0).substring(0, 1));
+        assertEquals("C", all.get(1).substring(0, 1));
+        assertEquals("BYE", all.get(2));
+        assertEquals(null, in.readLine());
+        assertEquals(BridgeClient.Link.OFF, client.link());
+    }
+
+    @Test public void crowdedQueueKeepsEveryDownAndUp() throws Exception {
+        connect();
+        for (int n = 0; n < 20; n++) {
+            client.down(0, 0f, 0f, 1f);
+            for (int i = 0; i < 500; i++) {
+                client.move(0, i / 500f, 0f, 1f);
+            }
+            client.up(0, 1f, 0f, 1f);
+        }
+        for (int n = 0; n < 20; n++) {
+            List<String> stroke = readUntil("U");
+            assertEquals('D', stroke.get(0).charAt(0));
+            for (String line : stroke.subList(1, stroke.size() - 1)) {
+                assertEquals('M', line.charAt(0));
+            }
+        }
+    }
+
+    @Test public void reconnectsAndStartsCleanly() throws Exception {
+        connect();
+        client.down(0, 0.1f, 0.1f, 1f);
+        peer.close();
+        accept("WELCOME 1 PC");
+        waitFor(BridgeClient.Link.CONNECTED);
+        seq = 0;
+        client.move(0, 0.2f, 0.2f, 1f);
+        client.down(0, 0.3f, 0.3f, 1f);
+        List<String> first = readUntil("D");
+        assertEquals(1, first.size());
+        assertEquals("1", first.get(0).split(" ")[2]);
+    }
+
+    @Test public void refusalIsShownAndNotRetried() throws Exception {
+        client.start("127.0.0.1", server.getLocalPort());
+        accept("REFUSE Another%20tablet");
+        waitFor(BridgeClient.Link.REFUSED);
+        assertEquals("Another tablet", client.error());
+        server.setSoTimeout(1500);
+        try {
+            server.accept();
+            throw new AssertionError("connected again");
+        } catch (java.net.SocketTimeoutException expected) {
+            // Good.
+        }
+    }
+
+    @Test public void stateAndAreaArrive() throws Exception {
+        connect();
+        send("AREA 0.10000 0.00000 0.90000 1.00000");
+        send("STATE blocked Krita%20is%20minimised");
+        for (int i = 0; i < 400 && client.state().isEmpty(); i++) {
+            Thread.sleep(5);
+        }
+        assertEquals("blocked", client.state());
+        assertEquals("Krita is minimised", client.detail());
+        assertEquals(0.9f, client.area()[2], 0f);
+    }
+
+    @Test public void silentPcIsNoticed() throws Exception {
+        connect();
+        long start = System.currentTimeMillis();
+        while (client.link() == BridgeClient.Link.CONNECTED && System.currentTimeMillis() - start < 8000) {
+            Thread.sleep(20);
+        }
+        assertEquals(BridgeClient.Link.CONNECTING, client.link());
+        assertEquals("Connection lost", client.error());
+    }
+}

@@ -1,0 +1,143 @@
+package com.terry.sketchpad.ui;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.view.View;
+
+/** Toolbar button with a line drawing made in code, so it is sharp at any size. */
+public final class IconButton extends View {
+    public enum Icon { PEN, ERASER, SIZE, COLOR, UNDO, REDO, FIT, MENU, HIDE, SHOW }
+
+    private final Icon icon;
+    private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF box = new RectF();
+    private boolean selected;
+    private int color = Color.BLACK;
+    private float dot = 0.5f;
+
+    public IconButton(Context c, Icon icon, String description, OnClickListener action) {
+        super(c);
+        this.icon = icon;
+        setContentDescription(description);
+        setOnClickListener(action);
+        line.setStyle(Paint.Style.STROKE);
+        line.setStrokeWidth(1.8f);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    public void setChosen(boolean chosen) {
+        if (selected != chosen) {
+            selected = chosen;
+            invalidate();
+        }
+    }
+
+    public void setColor(int color) {
+        this.color = color;
+        invalidate();
+    }
+
+    /** @param size 0..1, how big the dot of the size button is */
+    public void setDot(float size) {
+        dot = size;
+        invalidate();
+    }
+
+    @Override public void setEnabled(boolean enabled) {
+        if (enabled != isEnabled()) {
+            super.setEnabled(enabled);
+            invalidate();
+        }
+    }
+
+    @Override protected void drawableStateChanged() {
+        super.drawableStateChanged();
+        invalidate();
+    }
+
+    @Override protected void onDraw(Canvas c) {
+        int w = getWidth(), h = getHeight(), side = Math.min(w, h);
+        float inset = side * 0.07f;
+        if (selected || isPressed()) {
+            fill.setColor(isPressed() ? Theme.PRESSED : Theme.ACCENT);
+            box.set(inset, inset, w - inset, h - inset);
+            c.drawRoundRect(box, side * 0.16f, side * 0.16f, fill);
+        }
+        line.setColor(isEnabled() ? Theme.TEXT : 0x50E8EDF2);
+        float scale = side * 0.54f / 24f;      // icons are drawn on a 24 x 24 grid
+        c.translate((w - 24 * scale) / 2, (h - 24 * scale) / 2);
+        c.scale(scale, scale);
+        path.rewind();
+        switch (icon) {
+            case PEN:
+                poly(4, 20, 5, 15.5f, 16.5f, 4, 20, 7.5f, 8.5f, 19);
+                path.close();
+                seg(14, 6.5f, 17.5f, 10);
+                break;
+            case ERASER:
+                poly(3, 14.5f, 13, 4.5f, 20, 11.5f, 12, 19.5f, 8, 19.5f);
+                path.close();
+                seg(8, 9.5f, 15, 16.5f);
+                seg(12, 19.5f, 21, 19.5f);
+                break;
+            case SIZE:
+                fill.setColor(Theme.TEXT);
+                c.drawCircle(12, 12, 1.5f + 9.5f * dot, fill);
+                break;
+            case COLOR:
+                fill.setColor(color);
+                c.drawCircle(12, 12, 10, fill);
+                c.drawCircle(12, 12, 10, line);
+                break;
+            case UNDO:
+            case REDO:
+                if (icon == Icon.REDO) {
+                    c.scale(-1, 1, 12, 12);
+                }
+                poly(8, 4.5f, 3.5f, 9, 8, 13.5f);
+                path.moveTo(3.5f, 9);
+                path.lineTo(14.5f, 9);
+                box.set(9.5f, 9, 19.5f, 19);
+                path.arcTo(box, -90, 180);
+                path.lineTo(9, 19);
+                break;
+            case FIT:
+                poly(3, 8, 3, 3, 8, 3);
+                poly(16, 3, 21, 3, 21, 8);
+                poly(21, 16, 21, 21, 16, 21);
+                poly(8, 21, 3, 21, 3, 16);
+                break;
+            case MENU:
+                seg(4, 6, 20, 6);
+                seg(4, 12, 20, 12);
+                seg(4, 18, 20, 18);
+                break;
+            case HIDE:
+                poly(15, 5, 8, 12, 15, 19);
+                break;
+            case SHOW:
+                poly(9, 5, 16, 12, 9, 19);
+                break;
+        }
+        c.drawPath(path, line);
+    }
+
+    private void poly(float... p) {
+        path.moveTo(p[0], p[1]);
+        for (int i = 2; i < p.length; i += 2) {
+            path.lineTo(p[i], p[i + 1]);
+        }
+    }
+
+    private void seg(float x0, float y0, float x1, float y1) {
+        path.moveTo(x0, y0);
+        path.lineTo(x1, y1);
+    }
+}

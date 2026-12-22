@@ -1,0 +1,68 @@
+plugins {
+    id "com.android.application"
+}
+
+// The key that signs every build, so that updates install over each other.
+// Without it (for example on another PC) Android Studio's own key is used.
+def signing = rootProject.file("../signing/signing.properties")
+
+android {
+    namespace "com.terry.sketchpad"
+    compileSdk 34
+
+    defaultConfig {
+        // Not the prototype's ID: both apps can be installed side by side.
+        applicationId "com.terry.sketchpad.v2"
+        minSdk 19
+        targetSdk 22
+        versionCode 1
+        versionName "0.1"
+    }
+
+    signingConfigs {
+        if (signing.exists()) {
+            own {
+                def p = new Properties()
+                signing.withInputStream { p.load(it) }
+                storeFile rootProject.file("../signing/" + p.file)
+                storePassword p.password
+                keyAlias p.alias
+                keyPassword p.password
+                enableV1Signing true    // the only kind Android 4.4 understands
+                enableV2Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (signing.exists()) {
+                signingConfig signingConfigs.own
+            }
+        }
+        release {
+            minifyEnabled false
+            signingConfig signing.exists() ? signingConfigs.own : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError true
+        error "NewApi"                  // nothing newer than Android 4.4
+        disable "ExpiredTargetSdkVersion", "OldTargetApi", "GradleDependency"
+    }
+
+    testOptions {
+        unitTests.includeAndroidResources = true
+    }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+    testImplementation "org.robolectric:robolectric:4.11.1"
+}
