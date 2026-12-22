@@ -55,6 +55,7 @@ class Settings:
         self.profiles = {WHOLE_SCREEN: new_profile()}
         self.current = WHOLE_SCREEN
         self.allowed = {}          # device id -> name
+        self.live_picture = True
         self.open_on_plug = False
         self.program = None        # see launcher.describe_window
         self.usb_tablet = None     # {"id", "name"} of the tablet on the USB cable
@@ -77,6 +78,7 @@ class Settings:
             if isinstance(tablet, dict) and isinstance(tablet.get("id"), str):
                 self.usb_tablet = {"id": tablet["id"], "name": str(tablet.get("name", ""))}
             self.open_on_plug = data.get("open_on_plug") is True
+            self.live_picture = data.get("live_picture") is not False
         except FileNotFoundError:
             pass
         except (ValueError, AttributeError, OSError):
@@ -88,7 +90,7 @@ class Settings:
     def save(self):
         data = {"profiles": self.profiles, "current": self.current, "allowed": self.allowed,
                 "open_on_plug": self.open_on_plug, "program": self.program,
-                "usb_tablet": self.usb_tablet}
+                "usb_tablet": self.usb_tablet, "live_picture": self.live_picture}
         temporary = self.path + ".tmp"
         with open(temporary, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)

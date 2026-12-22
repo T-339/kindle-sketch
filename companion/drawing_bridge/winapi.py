@@ -16,7 +16,14 @@ if IS_WINDOWS:
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
     ULONG_PTR = ctypes.c_size_t
+
+    class BITMAPINFO(ctypes.Structure):
+        _fields_ = [("size", w.DWORD), ("width", w.LONG), ("height", w.LONG), ("planes", w.WORD),
+                    ("bits", w.WORD), ("compression", w.DWORD), ("image", w.DWORD),
+                    ("xppm", w.LONG), ("yppm", w.LONG), ("used", w.DWORD), ("important", w.DWORD),
+                    ("masks", w.DWORD * 3)]
 
     class MOUSEINPUT(ctypes.Structure):
         _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("mouseData", w.DWORD),
@@ -51,6 +58,21 @@ if IS_WINDOWS:
     _declare(user32.GetWindowThreadProcessId, w.DWORD, w.HWND, ctypes.POINTER(w.DWORD))
     _declare(user32.SetForegroundWindow, w.BOOL, w.HWND)
     _declare(user32.ShowWindow, w.BOOL, w.HWND, ctypes.c_int)
+    _declare(user32.GetWindowRect, w.BOOL, w.HWND, ctypes.POINTER(w.RECT))
+    _declare(user32.GetCursorPos, w.BOOL, ctypes.POINTER(w.POINT))
+    _declare(user32.GetDC, w.HDC, w.HWND)
+    _declare(user32.ReleaseDC, ctypes.c_int, w.HWND, w.HDC)
+    _declare(gdi32.CreateCompatibleDC, w.HDC, w.HDC)
+    _declare(gdi32.DeleteDC, w.BOOL, w.HDC)
+    _declare(gdi32.CreateDIBSection, w.HBITMAP, w.HDC, ctypes.POINTER(BITMAPINFO), w.UINT,
+             ctypes.POINTER(ctypes.c_void_p), w.HANDLE, w.DWORD)
+    _declare(gdi32.SelectObject, w.HGDIOBJ, w.HDC, w.HGDIOBJ)
+    _declare(gdi32.DeleteObject, w.BOOL, w.HGDIOBJ)
+    _declare(gdi32.SetStretchBltMode, ctypes.c_int, w.HDC, ctypes.c_int)
+    _declare(gdi32.SetBrushOrgEx, w.BOOL, w.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_void_p)
+    _declare(gdi32.GdiFlush, w.BOOL)
+    _declare(gdi32.StretchBlt, w.BOOL, w.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+             w.HDC, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.DWORD)
     _declare(kernel32.OpenProcess, w.HANDLE, w.DWORD, w.BOOL, w.DWORD)
     _declare(kernel32.CloseHandle, w.BOOL, w.HANDLE)
     _declare(kernel32.QueryFullProcessImageNameW, w.BOOL, w.HANDLE, w.DWORD, w.LPWSTR,
@@ -106,18 +128,22 @@ class WindowsMouse:
         swapped = user32.GetSystemMetrics(23)
         self._down, self._up = (RIGHT_DOWN, RIGHT_UP) if swapped else (LEFT_DOWN, LEFT_UP)
         ax, ay = self._position(x, y)
-        self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK), (0, 0, self._down))
+        # One event, not a move followed by a press: under load something else could move the
+        # cursor in between, and the stroke would start in the wrong place.
+        self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK | self._down))
 
     def drag(self, x, y):
         ax, ay = self._position(x, y)
         self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK))
+
+    hover = drag        # the same movement; only the button differs
 
     def release(self, x, y):
         if x is None:
             self._send((0, 0, self._up))
         else:
             ax, ay = self._position(x, y)
-            self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK), (0, 0, self._up))
+            self._send((ax, ay, MOVE | ABSOLUTE | VIRTUALDESK | self._up))
 
 
 def monitors(fallback=(1280, 800)):
@@ -227,6 +253,90 @@ def client_rect(handle):
     if rect.right <= 0 or rect.bottom <= 0:
         return None
     return Rect(corner.x, corner.y, rect.right, rect.bottom)
+
+
+def _visible_bounds(handle):
+    """A window with its title bar and menus, without the invisible border around it."""
+    rect = w.RECT()
+    try:
+        failed = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute(
+            w.HWND(handle), 9, ctypes.byref(rect), ctypes.sizeof(rect))
+    except OSError:
+        failed = True
+    if failed and not user32.GetWindowRect(handle, ctypes.byref(rect)):
+        return None
+    return Rect(rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top)
+
+
+def program_bounds(handle):
+    """A program's window and its dialogs in front of it, as far as they are on the screen."""
+    if not IS_WINDOWS or not user32.IsWindow(handle) or user32.IsIconic(handle):
+        return None
+    found, pid = [_visible_bounds(handle)], _pid(handle)
+    for window in windows():
+        if window.handle == handle:
+            break
+        if _pid(window.handle) == pid and not user32.IsIconic(window.handle):
+            found.append(_visible_bounds(window.handle))
+    found = [r for r in found if r is not None]
+    if not found:
+        return None
+    metric = user32.GetSystemMetrics
+    left, top = min(r.left for r in found), min(r.top for r in found)
+    whole = Rect(left, top, max(r.right for r in found) - left, max(r.bottom for r in found) - top)
+    whole = whole.intersect(Rect(metric(76), metric(77), metric(78), metric(79)))
+    return whole if whole.width >= 10 and whole.height >= 10 else None
+
+
+def cursor_position():
+    point = w.POINT() if IS_WINDOWS else None
+    if point is None or not user32.GetCursorPos(ctypes.byref(point)):
+        return None
+    return point.x, point.y
+
+
+class ScreenGrabber:
+    """Copies a part of the screen, scaled, as 16-bit pixels (565)."""
+
+    def __init__(self):
+        self._screen = user32.GetDC(None)
+        self._memory = gdi32.CreateCompatibleDC(self._screen)
+        self._bitmap = self._before = None
+        self._size = None
+        self._bits = ctypes.c_void_p()
+
+    def _prepare(self, width, height):
+        self._drop_bitmap()
+        info = BITMAPINFO(40, width, -height, 1, 16, 3, 0, 0, 0, 0, 0, (0xF800, 0x07E0, 0x001F))
+        self._bitmap = gdi32.CreateDIBSection(self._screen, ctypes.byref(info), 0,
+                                              ctypes.byref(self._bits), None, 0)
+        if not self._bitmap:
+            raise OSError("Windows gave no memory for the picture")
+        self._before = gdi32.SelectObject(self._memory, self._bitmap)
+        gdi32.SetStretchBltMode(self._memory, 4)        # HALFTONE: averages, so text stays readable
+        gdi32.SetBrushOrgEx(self._memory, 0, 0, None)
+        self._size = (width, height)
+
+    def grab(self, rect, width, height):
+        """width must be even. Returns bytes, or None when Windows does not allow it now."""
+        if self._size != (width, height):
+            self._prepare(width, height)
+        if not gdi32.StretchBlt(self._memory, 0, 0, width, height, self._screen,
+                                rect.left, rect.top, rect.width, rect.height, 0x00CC0020):
+            return None
+        gdi32.GdiFlush()
+        return ctypes.string_at(self._bits, width * height * 2)
+
+    def _drop_bitmap(self):
+        if self._bitmap:
+            gdi32.SelectObject(self._memory, self._before)
+            gdi32.DeleteObject(self._bitmap)
+            self._bitmap = None
+
+    def close(self):
+        self._drop_bitmap()
+        gdi32.DeleteDC(self._memory)
+        user32.ReleaseDC(None, self._screen)
 
 
 def owns_point(handle, x, y):

@@ -10,6 +10,7 @@ class StrokeTracker:
     The output needs down(x, y, pressure) -> bool, move(x, y, pressure) and
     up(x, y, reason). x and y may be None in up() when no position is known.
     It is guaranteed to see DOWN, MOVE*, UP and nothing else, whatever arrives.
+    hover(x, y) and click(x, y) only ever come between strokes.
     """
 
     def __init__(self, output):
@@ -18,6 +19,7 @@ class StrokeTracker:
         self._active = None      # stroke id with the button held
         self._last_seq = 0
         self._last_stroke = -1   # highest stroke id seen in a D
+        self.last_ms = 0         # tablet's time stamp of the newest touch
         self.stats = Counter()
 
     @property
@@ -29,6 +31,7 @@ class StrokeTracker:
             self.release("new connection")
             self._last_seq = 0
             self._last_stroke = -1
+            self.last_ms = 0
             self.stats.clear()
 
     def release(self, reason, x=None, y=None):
@@ -66,7 +69,14 @@ class StrokeTracker:
         with self._lock:
             if not self.sequence(event.seq):
                 return
-            if event.kind == "D":
+            if event.kind in "HK":
+                self.release("the pen was lifted without a word")
+                if event.kind == "H":
+                    self._output.hover(event.x, event.y)
+                else:
+                    self.stats["clicks"] += 1
+                    self._output.click(event.x, event.y)
+            elif event.kind == "D":
                 self._down(event)
             elif event.kind == "M":
                 if event.stroke == self._active:
@@ -83,6 +93,7 @@ class StrokeTracker:
             else:
                 self.stats["cancels"] += 1
                 self.release("cancelled on tablet")
+            self.last_ms = event.ms
 
     def _down(self, event):
         self.stats["downs"] += 1

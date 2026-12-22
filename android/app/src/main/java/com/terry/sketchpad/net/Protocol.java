@@ -18,9 +18,20 @@ public final class Protocol {
         return "HELLO " + VERSION + ' ' + device + ' ' + width + ' ' + height + ' ' + encode(name);
     }
 
-    /** Appends one D, M, U or C message, ending in a newline. */
+    /** Appends one message about the finger, ending in a newline. W and V choose the view. */
     static void appendTouch(StringBuilder out, char kind, long seq, long stroke, long ms,
                             float x, float y, float pressure) {
+        if (kind == 'W' || kind == 'V') {
+            out.append("V ").append(seq).append(' ').append(ms).append(kind == 'W' ? " window\n" : " page\n");
+            return;
+        }
+        if (kind == 'H' || kind == 'K') {
+            out.append(kind).append(' ').append(seq).append(' ').append(ms);
+            appendUnit(out.append(' '), x);
+            appendUnit(out.append(' '), y);
+            out.append('\n');
+            return;
+        }
         out.append(kind).append(' ').append(seq).append(' ').append(stroke).append(' ').append(ms);
         if (kind != 'C') {
             appendUnit(out.append(' '), x);

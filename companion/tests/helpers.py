@@ -23,6 +23,8 @@ def split_strokes(events):
         elif kind == "drag":
             assert current is not None, "moved while the button was up"
             current.append(event)
+        elif kind == "hover":
+            assert current is None, "hovered with the button down"
         else:
             assert current is not None, "released twice"
             current.append(event)
@@ -44,13 +46,14 @@ def wait(condition, timeout=3.0):
 class Rig:
     """A complete bridge with a recording mouse, on free ports."""
 
-    def __init__(self, allow=True, drawing=True, target=Rect(100, 50, 1280, 800)):
+    def __init__(self, allow=True, drawing=True, target=Rect(100, 50, 1280, 800), grabber=None):
         self.folder = tempfile.TemporaryDirectory()
         self.settings = Settings(os.path.join(self.folder.name, "settings.json"))
         if allow:
             self.settings.allowed[DEVICE] = "Self-test"
         self.mouse = RecordingMouse()
-        self.bridge = Bridge(self.settings, self.mouse, host="127.0.0.1", port=0, udp_port=None)
+        self.bridge = Bridge(self.settings, self.mouse, grabber=grabber, host="127.0.0.1", port=0,
+                             udp_port=None)
         if target:
             self.bridge.use_test_target(target)
         if drawing:

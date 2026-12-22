@@ -282,6 +282,192 @@ public class ScreensTest {
         assertNull(find(x.get().getWindow().getDecorView(), "nothing"));
     }
 
+    /** A scripted PC with a red page and a blue corner. Collects what the tablet sends. */
+    private static final class Pc extends Thread {
+        final java.net.ServerSocket server;
+        final java.util.List<String> lines = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        volatile boolean answered;
+
+        Pc() throws Exception {
+            server = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"));
+            setDaemon(true);
+            start();
+        }
+
+        @Override public void run() {
+            try {
+                while (true) {
+                    final java.net.Socket s = server.accept();
+                    new Thread() {
+                        @Override public void run() {
+                            try {
+                                talk(s);
+                            } catch (java.io.IOException closed) {
+                                // The test is over.
+                            }
+                        }
+                    }.start();
+                }
+            } catch (java.io.IOException closed) {
+                // The test is over.
+            }
+        }
+
+        private void talk(java.net.Socket s) throws java.io.IOException {
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream()));
+            String line = in.readLine();
+            if (line.startsWith("HELLO")) {
+                lines.add(line);
+                s.getOutputStream().write(("WELCOME 1 Laptop\nCAN abc move picture\n"
+                        + "AREA 0.00000 0.00000 1.00000 1.00000\nSTATE drawing -\n").getBytes());
+                while ((line = in.readLine()) != null) {
+                    if (line.startsWith("P")) {
+                        s.getOutputStream().write(("A " + line.split(" ")[1] + "\n").getBytes());
+                    } else {
+                        lines.add(line);
+                    }
+                }
+            } else if (line.equals("PICTURE 1 abc")) {
+                java.io.DataOutputStream out = new java.io.DataOutputStream(s.getOutputStream());
+                out.writeByte(1);
+                out.writeInt(7);
+                out.writeShort(598);
+                out.writeShort(400);
+                for (float f : new float[]{0, 0, 1, 1}) {
+                    out.writeFloat(f);
+                }
+                out.writeShort(299);
+                out.writeShort(100);
+                out.writeLong(0);
+                out.writeShort(2);
+                piece(out, 0, 0, 598, 400, 0xF800);
+                piece(out, 0, 0, 64, 32, 0x001F);
+                out.flush();
+                answered = "7".equals(in.readLine());
+                in.readLine();
+            }
+        }
+
+        private static void piece(java.io.DataOutputStream out, int x, int y, int w, int h, int color)
+                throws java.io.IOException {
+            byte[] pixels = new byte[w * h * 2], packed = new byte[w * h * 2 + 100];
+            for (int i = 0; i < pixels.length; i += 2) {
+                pixels[i] = (byte) color;
+                pixels[i + 1] = (byte) (color >> 8);
+            }
+            java.util.zip.Deflater d = new java.util.zip.Deflater(1);
+            d.setInput(pixels);
+            d.finish();
+            int n = d.deflate(packed);
+            for (int v : new int[]{x, y, w, h}) {
+                out.writeShort(v);
+            }
+            out.writeInt(n);
+            out.write(packed, 0, n);
+        }
+
+        /** The kinds of messages since the last call, repeats left out: "HDMU". */
+        String kinds() throws Exception {
+            Thread.sleep(150);
+            StringBuilder b = new StringBuilder();
+            synchronized (lines) {
+                for (String l : lines) {
+                    char c = l.charAt(0);
+                    if (b.length() == 0 || b.charAt(b.length() - 1) != c || "KDUV".indexOf(c) >= 0) {
+                        b.append(c);
+                    }
+                }
+                lines.clear();
+            }
+            return b.toString();
+        }
+    }
+
+    private static void fingers(Activity a, int action, int count, float x0, float y0, float x1, float y1) {
+        clock += 20;
+        MotionEvent e = two(gestureStart, clock, action, count, x0, y0, x1, y1);
+        a.dispatchTouchEvent(e);
+        e.recycle();
+    }
+
+    private static long gestureStart;
+
+    @Test public void livePictureAndMoveMode() throws Exception {
+        Pc pc = new Pc();
+        android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("bridge", 0).edit().putString("host", "127.0.0.1")
+                .putInt("port", pc.server.getLocalPort()).putBoolean("wanted", true).commit();
+        ActivityController<TabletActivity> c = Robolectric.buildActivity(TabletActivity.class).setup();
+        TabletActivity a = c.get();
+        look(a, "live0");
+        for (int i = 0; i < 100 && !pc.answered; i++) {
+            Thread.sleep(20);
+            ShadowLooper.idleMainLooper();
+        }
+        Bitmap b = look(a, "live");
+        assertEquals("picture", 0xFFFF0000, b.getPixel(900, 600));
+        assertTrue("corner", Color.blue(b.getPixel(100, 20)) > 240 && Color.red(b.getPixel(100, 20)) < 10);
+        assertTrue(pc.lines.get(0), pc.lines.get(0).contains(" 1196 800 "));
+        pc.kinds();
+
+        stroke(a, 400, 300, 700, 300);                      // Draw mode, as before
+        assertEquals("DMU", pc.kinds());
+
+        View mode = find(a.getWindow().getDecorView(), "Draw mode");
+        float mx = mode.getLeft() + ((View) mode.getParent()).getLeft() + 30;
+        float my = mode.getTop() + ((View) mode.getParent()).getTop() + 60;
+        touch(a, MotionEvent.ACTION_DOWN, mx, my);          // a tap changes to Move
+        touch(a, MotionEvent.ACTION_UP, mx, my);
+        assertNotNull(find(a.getWindow().getDecorView(), "Move mode"));
+        assertEquals("now the whole program is shown", "V", pc.kinds());
+
+        stroke(a, 400, 300, 700, 300);
+        assertEquals("moves the cursor and draws nothing", "H", pc.kinds());
+        touch(a, MotionEvent.ACTION_DOWN, 500, 500);
+        touch(a, MotionEvent.ACTION_UP, 503, 501);
+        assertEquals("a tap clicks", "HK", pc.kinds());
+        look(a, "live-move");
+
+        // One finger places the cursor, the other hand presses the button, draws, lets go.
+        gestureStart = clock += 2000;
+        fingers(a, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0);
+        fingers(a, MotionEvent.ACTION_MOVE, 1, 650, 420, 0, 0);
+        fingers(a, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 650, 420, mx, my);
+        for (int i = 1; i <= 30; i++) {
+            fingers(a, MotionEvent.ACTION_MOVE, 2, 650 + i * 8, 420, mx, my);
+        }
+        look(a, "live-hold");
+        fingers(a, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 890, 420, mx, my);
+        fingers(a, MotionEvent.ACTION_MOVE, 1, 900, 500, 0, 0);
+        fingers(a, MotionEvent.ACTION_UP, 1, 900, 500, 0, 0);
+        Thread.sleep(100);
+        String first = null;
+        for (String l : pc.lines) {
+            first = first == null && l.startsWith("D") ? l : first;
+        }
+        assertEquals("draws only while held, and the view stays", "HDMUH", pc.kinds());
+        assertEquals("starts where the cursor was", (650 - 84) / 1196f, Float.parseFloat(first.split(" ")[4]), 0.0001f);
+
+        // Holding the button first and then touching works the same.
+        gestureStart = clock += 2000;
+        fingers(a, MotionEvent.ACTION_DOWN, 1, mx, my, 0, 0);
+        clock += 500;
+        fingers(a, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, mx, my, 600, 600);
+        fingers(a, MotionEvent.ACTION_MOVE, 2, mx, my, 700, 650);
+        fingers(a, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, mx, my, 700, 650);
+        fingers(a, MotionEvent.ACTION_UP, 1, mx, my, 0, 0);
+        assertEquals("DMU", pc.kinds());
+        assertNotNull("still Move after a hold", find(a.getWindow().getDecorView(), "Move mode"));
+
+        press(a, "Change view");
+        Thread.sleep(100);
+        assertTrue(pc.lines.get(0), pc.lines.get(0).endsWith(" page"));
+        c.pause().stop().destroy();
+        Thread.sleep(200);
+        assertEquals("BYE", pc.lines.get(pc.lines.size() - 1));
+        pc.server.close();
+    }
+
     /** The same start on the real Android 4.4 framework code. */
     @Test @Config(sdk = 19) @GraphicsMode(GraphicsMode.Mode.LEGACY)
     public void everythingStartsOnKitKat() throws Exception {

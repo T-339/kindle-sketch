@@ -32,6 +32,12 @@ class Output:
     def up(self, x, y, reason):
         self.events.append(("release", reason))
 
+    def hover(self, x, y):
+        self.events.append(("hover", x, y))
+
+    def click(self, x, y):
+        self.events.append(("click", x, y))
+
 
 def touch(kind, seq, stroke, x=0.5, y=0.5):
     return p.Touch(kind, seq, stroke, seq * 10, x, y, 0.5)

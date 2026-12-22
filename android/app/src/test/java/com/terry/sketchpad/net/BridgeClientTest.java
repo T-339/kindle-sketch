@@ -198,6 +198,39 @@ public class BridgeClientTest implements BridgeClient.Listener {
         assertEquals(0.9f, client.area()[2], 0f);
     }
 
+    @Test public void olderPcGetsOnlyStrokes() throws Exception {
+        connect();
+        client.hover(0, 0.1f, 0.1f);
+        client.click(0, 0.1f, 0.1f);
+        client.showWindow(true);
+        client.down(0, 0.1f, 0.1f, 1f);
+        assertEquals(1, readUntil("D").size());
+    }
+
+    @Test public void cursorMovesClicksAndViews() throws Exception {
+        connect();
+        send("CAN 00ff move picture");
+        for (int i = 0; i < 400 && !client.canMove(); i++) {
+            Thread.sleep(5);
+        }
+        assertTrue(readUntil("V").get(0).endsWith(" page"));
+        client.hover(0, 0.25f, 0.5f);
+        client.click(0, 0.25f, 0.5f);
+        List<String> lines = readUntil("K");
+        assertTrue(lines.get(0), lines.get(0).matches("H \\d+ \\d+ 0.25000 0.50000"));
+        assertTrue(lines.get(1), lines.get(1).matches("K \\d+ \\d+ 0.25000 0.50000"));
+        client.down(0, 0.1f, 0.1f, 1f);
+        client.hover(0, 0.9f, 0.9f);        // never in the middle of a stroke
+        client.click(0, 0.9f, 0.9f);
+        client.up(0, 0.1f, 0.1f, 1f);
+        assertEquals(2, readUntil("U").size());
+        client.down(0, 0.1f, 0.1f, 1f);
+        client.showWindow(true);
+        lines = readUntil("V");
+        assertEquals("C", lines.get(1).substring(0, 1));
+        assertTrue(lines.get(2).endsWith(" window"));
+    }
+
     @Test public void silentPcIsNoticed() throws Exception {
         connect();
         long start = System.currentTimeMillis();

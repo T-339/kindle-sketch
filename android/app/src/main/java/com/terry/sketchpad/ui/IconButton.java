@@ -12,7 +12,7 @@ import android.view.View;
 public final class IconButton extends View {
     public enum Icon {
         PEN, PENCIL, MARKER, SOFT, ERASER, SIZE, COLOR, LAYERS, UNDO, REDO, FIT, MENU, HIDE, SHOW,
-        EYE, EYE_OFF, UP, DOWN
+        EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW
     }
 
     private Icon icon;
@@ -126,6 +126,21 @@ public final class IconButton extends View {
                     line.setColor(0x90E8EDF2);
                     seg(4, 20, 20, 4);
                 }
+                break;
+            case ARROW:
+                poly(6, 3, 6, 19, 10, 15.5f, 12.8f, 21.5f, 15.6f, 20.2f, 12.8f, 14.4f, 18, 14);
+                path.close();
+                break;
+            case PAGE:
+                poly(5, 4, 19, 4, 19, 20, 5, 20);
+                path.close();
+                poly(8, 15, 11, 10, 13.5f, 13.5f, 16, 8.5f);
+                break;
+            case WINDOW:
+                poly(2.5f, 4, 21.5f, 4, 21.5f, 20, 2.5f, 20);
+                path.close();
+                seg(2.5f, 8, 21.5f, 8);
+                seg(7.5f, 8, 7.5f, 20);
                 break;
             case UP:
                 poly(5, 15.5f, 12, 8.5f, 19, 15.5f);

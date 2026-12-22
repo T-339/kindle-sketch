@@ -13,6 +13,8 @@ Hello = namedtuple("Hello", "version device width height name")
 Touch = namedtuple("Touch", "kind seq stroke ms x y pressure")
 Ping = namedtuple("Ping", "seq ms started ended")
 Bye = namedtuple("Bye", "")
+Show = namedtuple("Show", "seq ms what")          # which part of the PC the tablet looks at
+Picture = namedtuple("Picture", "version token")   # first line of the picture connection
 
 
 class ProtocolError(ValueError):
@@ -47,6 +49,13 @@ def parse(line):
         # Pressure above 1 is legal on Android, so it is clamped, not refused.
         return Touch(kind, _int(args[0]), _int(args[1]), _int(args[2]),
                      _unit(args[3], 0.01), _unit(args[4], 0.01), _unit(args[5], 100))
+    if kind in ("H", "K") and len(args) == 4:
+        return Touch(kind, _int(args[0]), 0, _int(args[1]),
+                     _unit(args[2], 0.01), _unit(args[3], 0.01), 0.0)
+    if kind == "V" and len(args) == 3 and args[2] in ("page", "window"):
+        return Show(_int(args[0]), _int(args[1]), args[2])
+    if kind == "PICTURE" and len(args) == 2:
+        return Picture(_int(args[0]), args[1])
     if kind == "C" and len(args) == 3:
         return Touch("C", _int(args[0]), _int(args[1]), _int(args[2]), 0.0, 0.0, 0.0)
     if kind == "P" and len(args) == 4:

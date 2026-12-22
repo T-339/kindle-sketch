@@ -1,12 +1,15 @@
 """Listens for the tablet, checks who it is and passes touches to the tracker."""
 
 import logging
+import hmac
+import secrets
 import select
 import socket
 import threading
 import time
 
 from . import protocol as p
+from . import view
 
 log = logging.getLogger("bridge.server")
 
@@ -22,6 +25,8 @@ class BridgeServer:
       state() -> (state, detail)        what to tell the tablet
       area(hello) -> 4 floats           part of the tablet in use
       connected(hello), disconnected(reason)
+      show(what)                        the tablet wants to see "page" or "window"
+    and what view.stream() needs for the live picture.
     """
 
     def __init__(self, tracker, owner, host="", port=p.TCP_PORT, udp_port=p.UDP_PORT,
@@ -121,6 +126,7 @@ class _Session:
         self.socket = connection
         self.peer = peer
         self.reason = ""
+        self.token = secrets.token_hex(16)      # opens the picture connection
         self._send_lock = threading.Lock()
         self._stopping = False
         self.thread = threading.Thread(target=self._run, name="tablet", daemon=True)
@@ -211,6 +217,9 @@ class _Session:
             hello = p.parse(line) if line is not None else None
         except p.ProtocolError:
             hello = None
+        if isinstance(hello, p.Picture):
+            self._show_picture(hello)
+            return False
         if not isinstance(hello, p.Hello):
             log.warning("%s is not using this version's protocol: %r", self.peer, line and line[:60])
             server.last_error = ("Something connected that does not speak this version's "
@@ -245,8 +254,25 @@ class _Session:
         log.info("Tablet connected: %s at %s (%dx%d)", hello.name, self.peer,
                  hello.width, hello.height)
         self.send("WELCOME", p.VERSION, p.text(server.pc_name))
+        self.send("CAN", self.token, "move", "picture")
         self.send_state()
         return True
+
+    def _show_picture(self, request):
+        """This connection carries pictures for the tablet that is already connected."""
+        server = self.server
+        with server._lock:
+            main = server._session
+        if (main is None or main.peer != self.peer or server.hello is None
+                or not hmac.compare_digest(main.token.encode(), request.token.encode())):
+            log.warning("%s asked for the picture without permission", self.peer)
+            return
+        try:
+            reason = view.stream(self.socket, server.owner, lambda: (
+                server._running and server._session is main and not main._stopping))
+        except OSError as error:
+            reason = str(error)
+        log.info("Picture connection: %s", reason)
 
     def _message(self, line):
         tracker = self.server.tracker
@@ -267,5 +293,10 @@ class _Session:
             if tracker.sequence(message.seq):
                 self.server.tablet_counts = (message.started, message.ended)
             self.send("A", message.seq)
+        elif isinstance(message, p.Show):
+            if tracker.sequence(message.seq):
+                tracker.release("the tablet changed its view")
+                self.server.owner.show(message.what)
+                self.send_state()
         elif isinstance(message, p.Bye):
             self.stop("tablet disconnected")

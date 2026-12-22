@@ -107,6 +107,8 @@ class ConnectionTest(unittest.TestCase):
             self.start_stroke(tablet)
             tablet.close()
             self.assertTrue(wait(lambda: not self.rig.bridge.server.is_connected))
+            # The mouse has a thread of its own, which may be a moment behind.
+            self.assertTrue(wait(lambda: not self.held()))
             self.assertEqual(len(split_strokes(self.rig.mouse.events)), n)
 
     def test_second_tablet_refused(self):

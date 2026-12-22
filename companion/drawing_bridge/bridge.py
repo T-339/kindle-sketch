@@ -2,6 +2,7 @@
 
 import logging
 import threading
+import time
 
 from . import mapping, winapi
 from .injector import Injector, RecordingMouse
@@ -13,15 +14,19 @@ log = logging.getLogger("bridge")
 
 
 class Bridge:
-    def __init__(self, settings, backend=None, **server_options):
+    def __init__(self, settings, backend=None, grabber=None, **server_options):
         self.settings = settings
         self.drawing = False
         self.problem = ""            # why the last stroke was not drawn
         self.last_disconnect = ""
+        self.showing = "page"        # what the tablet looks at: the page or the whole window
+        self._new_grabber = grabber or (winapi.ScreenGrabber if winapi.IS_WINDOWS else None)
+        self.pictures, self.picture_cost = 0, (0.0, 0)
         self._override = None        # target Rect used by the self-test
         self._target = None          # Rect the current stroke is drawn into
         self._part = (0.0, 0.0, 1.0, 1.0)
         self._sent_part = None
+        self._hover_at, self._hover_aim = -1.0, None
         self._lock = threading.RLock()
         if backend is None:
             backend = winapi.WindowsMouse() if winapi.IS_WINDOWS else RecordingMouse()
@@ -64,11 +69,13 @@ class Bridge:
     def use_test_target(self, rect):
         """Draw into rect whatever the profile says. None goes back to the profile."""
         self.tracker.release("target changed")
+        self._hover_at = -1.0
         self._override = rect
         self.server.push_state()
 
     def profile_changed(self):
         self.tracker.release("drawing area changed")
+        self._hover_at = -1.0
         self.problem = ""
         self.server.push_state()
 
@@ -101,7 +108,63 @@ class Bridge:
         # Not the visible part: shrinking the target would distort the drawing.
         return rect.moved(client.left, client.top), window.handle, ""
 
+    def find_window_target(self):
+        """Like find_target(), but the whole program with its menus and tools."""
+        if self._override is not None:
+            return self.find_target()
+        profile = self.settings.profile
+        if profile["kind"] != "window":
+            page, handle, problem = self.find_target()
+            if page is None or profile["kind"] == "screen":
+                return page, handle, problem
+            return max(winapi.monitors(), key=lambda m: m.intersect(page).width
+                       * m.intersect(page).height), None, ""
+        window = winapi.find_window(profile["exe"], profile["class"])
+        if window is None:
+            return None, None, "%s is not open" % (profile["exe"] or "The program")
+        bounds = winapi.program_bounds(window.handle)
+        if bounds is None:
+            return None, window.handle, "%s is minimised" % profile["exe"]
+        return bounds, window.handle, ""
+
+    def _aim(self):
+        """What the tablet's surface stands for now."""
+        return self.find_target() if self.showing == "page" else self.find_window_target()
+
     # ----- called by the server -----
+
+    def show(self, what):
+        self.showing = what
+        self.problem = ""
+        self._hover_at = -1.0
+
+    def view(self):
+        """What the live picture should show; see view.stream()."""
+        hello = self.server.hello
+        if (not self.drawing or not self.settings.live_picture or self._new_grabber is None
+                or not self.is_allowed(hello)):
+            return None
+        target, _, _ = self._aim()
+        if target is None:
+            return None
+        part = mapping.active_part(hello.width, hello.height, target, self._keep_shape())
+        # Never larger than the original: enlarging is left to the tablet.
+        width = min(target.width, round((part[2] - part[0]) * hello.width)) & ~1
+        height = min(target.height, round((part[3] - part[1]) * hello.height))
+        return (target, part, (width, height)) if width >= 2 and height >= 2 else None
+
+    def new_grabber(self):
+        return self._new_grabber()
+
+    def cursor(self):
+        return winapi.cursor_position()
+
+    def picture_sent(self, copying, size):
+        self.pictures += 1
+        self.picture_cost = (copying, size)
+
+    def touch_ms(self):
+        return self.tracker.last_ms
 
     def is_allowed(self, hello):
         return hello is not None and hello.device in self.settings.allowed
@@ -116,7 +179,7 @@ class Bridge:
         return "drawing", ""
 
     def area(self, hello):
-        target, _, _ = self.find_target()
+        target, _, _ = self._aim()
         if target is None:
             return (0.0, 0.0, 1.0, 1.0)
         self._sent_part = mapping.active_part(hello.width, hello.height, target,
@@ -124,10 +187,14 @@ class Bridge:
         return self._sent_part
 
     def _keep_shape(self):
+        if self.showing == "window":
+            return True
         return self._override is None and bool(self.settings.profile["keep_shape"])
 
     def connected(self, hello):
         self.last_disconnect = ""
+        self.showing = "page"
+        self.pictures, self.picture_cost = 0, (0.0, 0)
         self.injector.presses = self.injector.releases = self.injector.errors = 0
 
     def disconnected(self, reason):
@@ -136,29 +203,48 @@ class Bridge:
     # ----- called by the tracker -----
 
     def down(self, x, y, pressure):
+        spot = self._locate(x, y)
+        if spot is None:
+            return False
+        px, py, self._part, self._target = spot
+        self.injector.down(px, py)
+        return True
+
+    def click(self, x, y):
+        spot = self._locate(x, y)
+        if spot is not None:
+            self.injector.down(*spot[:2])
+            self.injector.up(*spot[:2])
+
+    def hover(self, x, y):
+        now = time.monotonic()
+        if now - self._hover_at > 0.3:          # finding the window for every step is slow
+            self._hover_aim, self._hover_at = self._locate(x, y, press=False), now
+        if self._hover_aim is not None and self.drawing:
+            _, _, part, target = self._hover_aim
+            self.injector.hover(*mapping.to_screen(x, y, part, target))
+
+    def _locate(self, x, y, press=True):
+        """Where a touch lands: (x, y, part, target), or None if it must do nothing."""
         hello = self.server.hello
         if not self.drawing or not self.is_allowed(hello):
-            return False
-        target, handle, problem = self.find_target()
+            return None
+        target, handle, problem = self._aim()
         if not problem:
             part = mapping.active_part(hello.width, hello.height, target, self._keep_shape())
             if part != self._sent_part:
                 self.server.push_state()     # the window was resized
-            if not mapping.inside(x, y, part):
-                return False
+            if not mapping.inside(x, y, part) and press:
+                return None
             px, py = mapping.to_screen(x, y, part, target)
-            if handle is not None and not winapi.owns_point(handle, px, py):
+            if press and handle is not None and not winapi.owns_point(handle, px, py):
                 problem = "Another window is in front of the drawing"
         if problem != self.problem:
             self.problem = problem
             if problem:
                 log.warning("Not drawing: %s", problem)
             self.server.push_state()
-        if problem:
-            return False
-        self._target, self._part = target, part
-        self.injector.down(px, py)
-        return True
+        return None if problem else (px, py, part, target)
 
     def move(self, x, y, pressure):
         self.injector.move(*mapping.to_screen(x, y, self._part, self._target))
@@ -192,6 +278,7 @@ class Bridge:
             ("PC received: finger up", s["ups"]),
             ("PC received: cancelled", s["cancels"]),
             ("PC received: moves", s["moves"]),
+            ("Clicks in Move mode", s["clicks"]),
             ("Mouse pressed", self.injector.presses),
             ("Mouse released", self.injector.releases),
             ("Strokes not drawn (paused, outside, covered)", s["blocked"]),
@@ -200,4 +287,7 @@ class Bridge:
             ("Repeated messages", s["duplicates"]),
             ("Damaged messages", s["malformed"]),
             ("Windows input errors", self.injector.errors),
+            ("Live pictures sent", self.pictures),
+            ("Last picture: time to copy the screen", "%.0f ms" % (self.picture_cost[0] * 1000)),
+            ("Last picture: size", "%.1f KB" % (self.picture_cost[1] / 1024)),
         ]

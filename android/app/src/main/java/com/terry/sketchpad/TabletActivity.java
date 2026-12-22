@@ -1,5 +1,6 @@
 package com.terry.sketchpad;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -10,6 +11,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
@@ -22,6 +24,8 @@ import com.terry.sketchpad.net.BridgeClient;
 import com.terry.sketchpad.net.BridgeClient.Link;
 import com.terry.sketchpad.net.Discovery;
 import com.terry.sketchpad.net.Protocol;
+import com.terry.sketchpad.ui.IconButton;
+import com.terry.sketchpad.ui.IconButton.Icon;
 import com.terry.sketchpad.ui.TabletSurface;
 import com.terry.sketchpad.ui.Theme;
 
@@ -50,6 +54,11 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
     private EditText address;
     private TextView find;
     private WifiManager.WifiLock wifiLock;
+    private LinearLayout bar, mode;
+    private IconButton modeIcon, view;
+    private TextView modeText, viewText, side;
+    private boolean drawMode = true, held;
+    private final boolean[] windowFor = {true, false};     // the view that Move and Draw each use
     private boolean wanted;         // reconnect when the screen comes back
     private boolean panelOpen = true;
     private boolean searching;
@@ -68,8 +77,11 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
             wifiLock.setReferenceCounted(false);
         }
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(TabletSurface.BACK);
         surface = new TabletSurface(this, client);
+        client.setPictureSink(surface);
         root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        buildBar(root);
 
         pill = Theme.text(this, "", 14, Theme.TEXT);
         pill.setPadding(Theme.dp(this, 16), Theme.dp(this, 8), Theme.dp(this, 16), Theme.dp(this, 8));
@@ -85,6 +97,8 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         root.addView(pill, lp);
         root.addView(buildPanel(), new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
         setContentView(root);
+        placeBar();
+        showMode();
         wanted = !preferences().getString("host", "").isEmpty() && preferences().getBoolean("wanted", false);
     }
 
@@ -108,6 +122,17 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         });
         find.setGravity(Gravity.CENTER);
         panel.addView(find, new LinearLayout.LayoutParams(width, -2));
+
+        side = Theme.button(this, "", Theme.PRESSED, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                preferences().edit().putBoolean("barRight", !preferences().getBoolean("barRight", false)).apply();
+                placeBar();
+            }
+        });
+        side.setTextSize(15);
+        LinearLayout.LayoutParams sideAt = new LinearLayout.LayoutParams(width, -2);
+        sideAt.topMargin = gap;
+        panel.addView(side, sideAt);
 
         TextView or = Theme.text(this, "Or type the address shown on the PC:", 15, Theme.SOFT);
         or.setPadding(0, gap * 2, 0, 0);
@@ -155,6 +180,106 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         }));
         panel.addView(bottom, new LinearLayout.LayoutParams(width, -2));
         return panel;
+    }
+
+    // ----- the Move / Draw button and the view button -----
+
+    private static final int BAR = 84;      // dp, kept free beside the surface
+    private static final long HOLD_MS = 350;
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void buildBar(FrameLayout root) {
+        bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setGravity(Gravity.CENTER_HORIZONTAL);
+        int width = Theme.dp(this, BAR - 12);
+
+        mode = new LinearLayout(this);
+        mode.setOrientation(LinearLayout.VERTICAL);
+        mode.setGravity(Gravity.CENTER);
+        modeIcon = new IconButton(this, Icon.PEN, null, null);
+        modeIcon.setClickable(false);
+        mode.addView(modeIcon, new LinearLayout.LayoutParams(Theme.dp(this, 60), Theme.dp(this, 60)));
+        modeText = Theme.text(this, "", 17, Theme.TEXT);
+        modeText.setGravity(Gravity.CENTER);
+        mode.addView(modeText);
+        mode.setOnTouchListener(new View.OnTouchListener() {
+            private long pressedAt;
+
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:       // works at once, so that holding feels direct
+                        pressedAt = e.getEventTime();
+                        held = true;
+                        showMode();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        held = false;
+                        if (e.getActionMasked() == MotionEvent.ACTION_UP
+                                && e.getEventTime() - pressedAt < HOLD_MS) {
+                            drawMode = !drawMode;       // a tap: stay in the other mode
+                        }
+                        showMode();
+                        break;
+                    default:
+                        break;
+                }
+                return true;
+            }
+        });
+        bar.addView(mode, new LinearLayout.LayoutParams(width, Theme.dp(this, 190)));
+
+        view = new IconButton(this, Icon.PAGE, "Change view", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                windowFor[drawMode ? 1 : 0] = !windowFor[drawMode ? 1 : 0];
+                showMode();
+            }
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, Theme.dp(this, 72));
+        lp.topMargin = Theme.dp(this, 20);
+        bar.addView(view, lp);
+        viewText = Theme.text(this, "", 13, Theme.SOFT);
+        viewText.setGravity(Gravity.CENTER);
+        bar.addView(viewText);
+
+        LinearLayout.LayoutParams below = new LinearLayout.LayoutParams(width, Theme.dp(this, 72));
+        below.topMargin = Theme.dp(this, 20);
+        bar.addView(new IconButton(this, Icon.MENU, "Connection", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                panelOpen = !panelOpen;
+                update();
+            }
+        }), below);
+        root.addView(bar);
+    }
+
+    private void placeBar() {
+        boolean right = preferences().getBoolean("barRight", false);
+        side.setText(right ? "Put the buttons on the left" : "Put the buttons on the right");
+        int edge = right ? Gravity.RIGHT : Gravity.LEFT, other = right ? Gravity.LEFT : Gravity.RIGHT;
+        bar.setLayoutParams(new FrameLayout.LayoutParams(Theme.dp(this, BAR), -2, edge | Gravity.CENTER_VERTICAL));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -1);
+        lp.leftMargin = right ? 0 : Theme.dp(this, BAR);
+        lp.rightMargin = right ? Theme.dp(this, BAR) : 0;
+        surface.setLayoutParams(lp);
+        FrameLayout.LayoutParams at = (FrameLayout.LayoutParams) pill.getLayoutParams();
+        at.gravity = Gravity.TOP | other;
+        pill.setLayoutParams(at);
+    }
+
+    /** Passes the state of the buttons on. Holding the button never changes the view. */
+    private void showMode() {
+        boolean pen = drawMode != held;
+        surface.setPen(pen);
+        surface.showWindow(windowFor[drawMode ? 1 : 0]);
+        mode.setBackground(Theme.rounded(this, pen ? Theme.ACCENT : 0xFF3D6FB5, 14));
+        mode.setContentDescription(pen ? "Draw mode" : "Move mode");
+        modeIcon.setIcon(pen ? Icon.PEN : Icon.ARROW);
+        modeText.setText(pen ? "Draw" : "Move");
+        boolean window = windowFor[drawMode ? 1 : 0];
+        view.setIcon(window ? Icon.WINDOW : Icon.PAGE);
+        viewText.setText(window ? "Program" : "Page");
     }
 
     private void connect(String host, int port) {
@@ -247,7 +372,9 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
             if (state.equals("drawing")) {
                 color = Theme.ACCENT;
                 shortText = "Drawing on " + client.pcName();
-                longText = "Connected to " + client.pcName() + ". Touches draw on the PC."
+                longText = "Connected to " + client.pcName() + "."
+                        + (client.canMove() ? "" : "\nThis PC has an older Drawing Bridge. Update it to get "
+                                + "the live picture and the Move button.")
                         + (client.roundTripMs() >= 0 ? "\nDelay there and back: " + client.roundTripMs() + " ms" : "");
             } else {
                 shortText = client.detail().isEmpty() ? "Connected" : client.detail();
@@ -269,6 +396,13 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
         message.setText(longText);
         find.setText(searching ? "Looking..." : "Find my PC");
         panel.setVisibility(panelOpen ? View.VISIBLE : View.GONE);
+        bar.setVisibility(client.canMove() ? View.VISIBLE : View.INVISIBLE);
+        // While all is well the page is left alone; the menu button opens the panel.
+        pill.setVisibility(link == Link.CONNECTED && state.equals("drawing") && client.canMove()
+                ? View.GONE : View.VISIBLE);
+        if (link != Link.CONNECTED) {
+            surface.noPicture();
+        }
         surface.setStatus(link == Link.CONNECTED && state.equals("drawing"), client.area());
     }
 
@@ -310,6 +444,8 @@ public final class TabletActivity extends Activity implements BridgeClient.Liste
             Theme.goFullScreen(this);
         } else {
             surface.endTouch();
+            held = false;
+            showMode();
         }
     }
 

@@ -63,6 +63,10 @@ public final class BridgeClient {
     private volatile int roundTripMs = -1;
     private volatile int width = 1, height = 1;
     private volatile long pingSeq, pingSentAt;
+    private volatile long startedAt;
+    private volatile boolean canMove;       // the PC knows about hover, click and views
+    private boolean window;                 // what the PC should show: the whole program or the page
+    private PictureClient pictures;
 
     public BridgeClient(String device, String name, Listener listener) {
         this.device = device;
@@ -80,6 +84,17 @@ public final class BridgeClient {
     public float[] area() { return area; }
     /** Milliseconds to the PC and back, or -1 when not known. */
     public int roundTripMs() { return roundTripMs; }
+
+    /** False on a PC with an older Drawing Bridge, which only understands strokes. */
+    public boolean canMove() { return canMove; }
+
+    /** Turns a time stamp of ours that the PC sent back into a time of this clock. */
+    public long penTime(long ms) { return startedAt + ms; }
+
+    /** Call before start(). */
+    public void setPictureSink(PictureSink sink) {
+        pictures = new PictureClient(sink);
+    }
 
     public void setSurfaceSize(int width, int height) {
         this.width = Math.max(1, width);
@@ -164,6 +179,41 @@ public final class BridgeClient {
         }
     }
 
+    /** Moves the PC's cursor without drawing. */
+    public void hover(long ms, float x, float y) {
+        synchronized (lock) {
+            if (link != Link.CONNECTED || !canMove || strokeOpen) {
+                return;
+            }
+            Item last = queue.peekLast();
+            if (last != null && last.kind == 'H') {
+                last.x = x;         // only where the cursor is now matters
+                last.y = y;
+            } else {
+                put(new Item('H', ms, x, y, 0));
+            }
+        }
+    }
+
+    public void click(long ms, float x, float y) {
+        synchronized (lock) {
+            if (link == Link.CONNECTED && canMove && !strokeOpen) {
+                put(new Item('K', ms, x, y, 0));
+            }
+        }
+    }
+
+    /** What the surface stands for: the whole program (true) or only the page. */
+    public void showWindow(boolean window) {
+        synchronized (lock) {
+            this.window = window;
+            if (link == Link.CONNECTED && canMove) {
+                endStroke('C', now(), 0, 0, 0);
+                put(new Item(window ? 'W' : 'V', now(), 0, 0, 0));
+            }
+        }
+    }
+
     private void endStroke(char kind, long ms, float x, float y, float pressure) {
         if (strokeOpen) {
             strokeOpen = false;
@@ -214,6 +264,7 @@ public final class BridgeClient {
                 strokeOpen = false;
                 state = detail = "";
                 roundTripMs = -1;
+                canMove = false;
                 if (link == Link.REFUSED) {
                     thread = null;
                 } else {
@@ -271,7 +322,7 @@ public final class BridgeClient {
         Thread reader = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    readReplies(in);
+                    readReplies(in, s);
                 } catch (IOException | RuntimeException e) {
                     lost.set(true);
                 } finally {
@@ -284,7 +335,13 @@ public final class BridgeClient {
         }, "bridge-reader");
         reader.setDaemon(true);
         reader.start();
-        sendLoop(s, out);
+        try {
+            sendLoop(s, out);
+        } finally {
+            if (pictures != null) {
+                pictures.stop();
+            }
+        }
         if (lost.get()) {
             throw new IOException("connection lost");
         }
@@ -295,6 +352,7 @@ public final class BridgeClient {
         StringBuilder text = new StringBuilder(4096);
         long seq = 0, stroke = 0, started = 0, ended = 0;
         long first = now(), nextPing = first;
+        startedAt = first;
         while (true) {
             text.setLength(0);
             boolean last;
@@ -319,7 +377,7 @@ public final class BridgeClient {
                     if (item.kind == 'D') {
                         stroke++;
                         started++;
-                    } else if (item.kind != 'M') {
+                    } else if (item.kind == 'U' || item.kind == 'C') {
                         ended++;
                     }
                     Protocol.appendTouch(text, item.kind, ++seq, stroke,
@@ -343,7 +401,7 @@ public final class BridgeClient {
         }
     }
 
-    private void readReplies(BufferedReader in) throws IOException {
+    private void readReplies(BufferedReader in, Socket s) throws IOException {
         String[] reply;
         while ((reply = nextLine(in)) != null) {
             if (reply[0].equals("A") && reply.length > 1) {
@@ -355,6 +413,14 @@ public final class BridgeClient {
             if (reply[0].equals("STATE") && reply.length > 2) {
                 state = reply[1];
                 detail = Protocol.decode(reply[2]);
+            } else if (reply[0].equals("CAN") && reply.length > 1) {
+                synchronized (lock) {
+                    canMove = true;
+                    showWindow(window);
+                }
+                if (pictures != null) {
+                    pictures.start(s.getInetAddress(), s.getPort(), reply[1]);
+                }
             } else if (reply[0].equals("AREA") && reply.length > 4) {
                 float[] a = new float[4];
                 for (int i = 0; i < 4; i++) {

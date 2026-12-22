@@ -51,6 +51,30 @@ PART 3: DRAW IN A WINDOWS PROGRAM
    over the page, press Save area, and give it a name.
 9. Press Start drawing and draw on the tablet. Press Stop when you are done.
 
+Updating? Close Drawing Bridge on the PC first, then start the new one. Your
+settings are kept. Update the tablet app as well: the picture needs both.
+
+THE PICTURE AND THE BUTTONS ON THE TABLET
+
+While drawing is started, the tablet shows a live picture of the PC.
+
+* DRAW (green): touching draws. MOVE (blue): touching only moves the cursor,
+  and a quick tap is a mouse click, for choosing brushes, colours and menus.
+* Tap the big button to change between the two.
+* Or HOLD it with your other hand: it works the other way for as long as you
+  hold it. In Move, put the cursor in the right place, hold the button, and the
+  pen starts right there. Let go and it stops. This also drags sliders.
+* The small button below it chooses what you see: the page or the whole
+  program. Move and Draw each remember their own choice.
+* The three lines open the connection panel. There you can also put the buttons
+  on the other side, for left-handed use.
+* The green line under your finger is instant. It disappears when the real one
+  arrives from the PC.
+
+The picture shows whatever is on that part of the PC screen, also a message
+that pops up over it. It only goes to the tablet you allowed, but it is not
+encrypted, so use it on your own Wi-Fi. You can switch it off on the Set up page.
+
 
 PART 4: OPEN YOUR DRAWING PROGRAM BY PLUGGING IN THE TABLET
 

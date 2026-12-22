@@ -169,6 +169,10 @@ class App:
         ttk.Checkbutton(options, text="Keep shapes true (a circle stays a circle)",
                         variable=self.keep, command=self.change_keep).grid(
                             row=0, column=0, columnspan=6, sticky="w", pady=4)
+        self.live = tk.BooleanVar(value=self.settings.live_picture)
+        ttk.Checkbutton(options, text="Show a live picture on the tablet (while drawing is started)",
+                        variable=self.live, command=self.change_live).grid(
+                            row=2, column=0, columnspan=6, sticky="w", pady=4)
         self.monitor_label = ttk.Label(options, text="Monitor")
         self.monitor_box = ttk.Combobox(options, state="readonly", width=26, font=("Segoe UI", 11))
         self.monitor_box.bind("<<ComboboxSelected>>", self.change_monitor)
@@ -257,7 +261,7 @@ class App:
             "Between strokes, these should match: tablet started and ended, finger down and up, "
             "mouse pressed and released. The first pair that differs shows where the fault is."
         )).pack(anchor="w", pady=(2, 8))
-        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=14, selectmode="none")
+        self.table = ttk.Treeview(page, columns=("value",), show="tree", height=18, selectmode="none")
         self.table.column("#0", width=420)
         self.table.column("value", width=120, anchor="e")
         self.table.pack(fill="x")
@@ -301,7 +305,7 @@ class App:
                                     state="disabled" if self.testing else "normal")
         waiting = bool(hello) and not self.testing and not bridge.is_allowed(hello)
         if waiting:
-            self.allow_text.configure(text="Let \"%s\" at %s control the mouse?"
+            self.allow_text.configure(text="Let \"%s\" at %s control the mouse and see the picture?"
                                       % (hello.name, server.peer))
             if not self.allow_row.winfo_ismapped():
                 self.allow_row.pack(fill="x", before=self.after_allow)
@@ -389,6 +393,10 @@ class App:
     def change_keep(self):
         self.settings.profile["keep_shape"] = self.keep.get()
         self._changed()
+
+    def change_live(self):
+        self.settings.live_picture = self.live.get()
+        self.settings.save()
 
     def change_monitor(self, event=None):
         self.settings.profile["monitor"] = self.monitor_box.current()

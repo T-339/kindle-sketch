@@ -13,6 +13,9 @@ Free text is percent-encoded.
 | `M <seq> <stroke> <ms> <x> <y> <pressure>` | Finger moved |
 | `U <seq> <stroke> <ms> <x> <y> <pressure>` | Finger lifted: the stroke is over |
 | `C <seq> <stroke> <ms>` | Stroke cancelled (app left, Android took the touch) |
+| `H <seq> <ms> <x> <y>` | Move the cursor without a button |
+| `K <seq> <ms> <x> <y>` | Click |
+| `V <seq> <ms> <page\|window>` | What the surface stands for from now on |
 | `P <seq> <ms> <strokesStarted> <strokesEnded>` | Heartbeat, every 400 ms |
 | `BYE` | Tablet is closing the connection on purpose |
 
@@ -26,6 +29,7 @@ Free text is percent-encoded.
 | Message | Meaning |
 |---|---|
 | `WELCOME 1 <pcName>` | Accepted |
+| `CAN <token> move picture` | This PC knows `H`, `K`, `V` and the picture. The tablet must not use them without it |
 | `REFUSE <reason>` | Not accepted, then closed |
 | `STATE <pending\|paused\|drawing\|blocked> <detail>` | What touches do now |
 | `AREA <left> <top> <right> <bottom>` | Part of the tablet that is in use, 0..1 |
@@ -43,6 +47,31 @@ Free text is percent-encoded.
    connection is closed.
 6. Between a release and the next press the PC waits at least 12 ms, so that
    programs which only check the button now and then still see the gap.
+
+## The picture
+
+After `CAN` the tablet may open a second TCP connection to the same port and
+send `PICTURE 1 <token>\n`. The token is new for every main connection, and the
+PC also checks the address. The connection ends with the main one.
+
+The PC then sends pictures (numbers are big-endian):
+
+| Field | Type |
+|---|---|
+| kind: 0 changes, 1 a new picture follows, 2 nothing to show | u8 |
+| number | u32 |
+| width, height in pixels | u16 x 2 |
+| place on the surface: left, top, right, bottom, 0..1 | f32 x 4 |
+| PC cursor in the picture, or -1 | i16 x 2 |
+| tablet time stamp of the last touch that is in the picture | i64 |
+| number of pieces | u16 |
+
+and for each piece `x y width height` (u16 x 4), the size (u32) and that many
+bytes of zlib data: 565 pixels, low byte first, row by row.
+
+The tablet answers every picture with `<number>\n` once it is on show. At most
+two are unanswered, so the delay cannot build up. Pictures are only sent while
+drawing is started, and only to a tablet that was allowed.
 
 ## Discovery
 

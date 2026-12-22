@@ -6,7 +6,7 @@ from collections import deque
 
 
 class Injector:
-    """Feeds a mouse backend: press(x, y), drag(x, y), release(x, y or None).
+    """Feeds a mouse backend: press(x, y), drag(x, y), release(x, y or None), hover(x, y).
 
     MIN_UP keeps the button up for a moment between strokes. Two strokes can
     arrive in one network packet; without the pause a program that samples the
@@ -49,10 +49,14 @@ class Injector:
     def up(self, x=None, y=None):
         self._put(("up", x, y))
 
+    def hover(self, x, y):
+        """Move the cursor without a button."""
+        self._put(("hover", x, y))
+
     def _put(self, action):
         with self._wake:
-            if (action[0] == "move" and len(self._queue) >= self.MAX_BACKLOG
-                    and self._queue[-1][0] == "move"):
+            if (action[0] in ("move", "hover") and len(self._queue) >= self.MAX_BACKLOG
+                    and self._queue[-1][0] == action[0]):
                 self._queue[-1] = action   # falling behind: thin out moves only
             else:
                 self._queue.append(action)
@@ -125,6 +129,9 @@ class Injector:
         elif kind == "move":
             if self._held:
                 self._backend.drag(x, y)
+        elif kind == "hover":
+            if not self._held:
+                self._backend.hover(x, y)
         else:
             self._release(x, y)
 
@@ -159,3 +166,6 @@ class RecordingMouse:
 
     def release(self, x, y):
         self.events.append(("release", x, y))
+
+    def hover(self, x, y):
+        self.events.append(("hover", x, y))
