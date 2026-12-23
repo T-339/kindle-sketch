@@ -36,21 +36,78 @@ public final class Document {
         return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     }
 
+    /** Frees the memory at once, for a drawing nobody else uses. */
+    public void recycle() {
+        for (Layer layer : layers) {
+            layer.bitmap.recycle();
+        }
+    }
+
     public Layer activeLayer() {
         return layers.get(active);
     }
 
+    /** What to join into one picture. Hidden layers never count. */
+    public enum Look {
+        /** Everything as it is on the screen. */
+        AS_SHOWN,
+        /** Imported pictures at full strength instead of faint. */
+        STRONG_PICTURE,
+        /** Only what was drawn, on paper. */
+        DRAWING,
+        /** Only what was drawn, with nothing behind it. */
+        DRAWING_CLEAR
+    }
+
+    /** Whether an imported picture can be seen, so that the looks differ. */
+    public boolean showsPicture() {
+        for (Layer layer : layers) {
+            if (layer.picture && layer.visible) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** One picture with paper and all visible layers. */
     public Bitmap flatten() {
+        return flatten(Look.AS_SHOWN);
+    }
+
+    public Bitmap flatten(Look look) {
         Bitmap result = sheet();
         Canvas canvas = new Canvas(result);
-        canvas.drawColor(paper);
+        if (look != Look.DRAWING_CLEAR) {
+            canvas.drawColor(paper);
+        }
         Paint paint = new Paint();
+        boolean pictures = look == Look.AS_SHOWN || look == Look.STRONG_PICTURE;
+        for (Layer layer : layers) {
+            if (layer.visible && (pictures || !layer.picture)) {
+                boolean strong = layer.picture && look == Look.STRONG_PICTURE;
+                paint.setAlpha(strong ? 255 : Math.round(layer.opacity * 255));
+                canvas.drawBitmap(layer.bitmap, 0, 0, paint);
+            }
+        }
+        return result;
+    }
+
+    /** A small version of the page; halving in steps keeps thin lines visible. */
+    public Bitmap thumbnail() {
+        Bitmap small = Bitmap.createBitmap(Math.max(1, width / 2), Math.max(1, height / 2), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(small);
+        canvas.drawColor(paper);
+        canvas.scale(small.getWidth() / (float) width, small.getHeight() / (float) height);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         for (Layer layer : layers) {
             if (layer.visible) {
                 paint.setAlpha(Math.round(layer.opacity * 255));
                 canvas.drawBitmap(layer.bitmap, 0, 0, paint);
             }
+        }
+        Bitmap result = Bitmap.createScaledBitmap(small, Math.max(1, width / 4), Math.max(1, height / 4), true);
+        if (result != small) {
+            small.recycle();
         }
         return result;
     }

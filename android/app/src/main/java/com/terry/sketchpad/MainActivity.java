@@ -2,21 +2,21 @@ package com.terry.sketchpad;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
-import android.text.InputType;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.view.inputmethod.EditorInfo;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -26,30 +26,34 @@ import com.terry.sketchpad.engine.Brush;
 import com.terry.sketchpad.engine.BrushBox;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
+import com.terry.sketchpad.engine.GapFiller;
+import com.terry.sketchpad.engine.Layer;
 import com.terry.sketchpad.storage.DocumentStore;
+import com.terry.sketchpad.storage.Library;
 import com.terry.sketchpad.storage.PictureExporter;
+import com.terry.sketchpad.storage.PictureImporter;
+import com.terry.sketchpad.ui.Ask;
 import com.terry.sketchpad.ui.BrushPanel;
 import com.terry.sketchpad.ui.ColorPanel;
 import com.terry.sketchpad.ui.IconButton;
 import com.terry.sketchpad.ui.IconButton.Icon;
 import com.terry.sketchpad.ui.LayerPanel;
+import com.terry.sketchpad.ui.ModeBar;
 import com.terry.sketchpad.ui.Panels;
 import com.terry.sketchpad.ui.SketchView;
 import com.terry.sketchpad.ui.Theme;
 
 import java.io.File;
 import java.io.IOException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** The sketchbook: page, toolbar and autosave. Needs no PC and no network. */
 public final class MainActivity extends Activity implements SketchView.Listener {
     private static final String TAG = "Sketchbook";
     private static final long AUTOSAVE_AFTER_MS = 2500;
-    private static final int BUTTONS = 10;
-
-    /** One queue for the whole app, so two saves can never overlap. */
-    private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
+    private static final int BUTTONS = 11;
+    private static final int GALLERY = 1, IMPORT = 2;
 
     private final Handler handler = new Handler();
     private final Runnable autosave = new Runnable() {
@@ -69,14 +73,29 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private LayerPanel layerPanel;
     private IconButton brush, eraser, size, color, undo, redo;
     private boolean colorUsed;
-    private File file;
+    private Library library;
+    private Library.Book book;
+    private String pageName;
+    private File file;                      // of the open page; null if it must not be saved
     private int savedChanges;
+    private volatile boolean saveFailed;
+    private View modeBar;                   // shown while placing a picture or cutting out
+    private Bitmap importing;
+    private int cutLayer;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        file = new File(getFilesDir(), "current.sketch");
-        engine = new DrawingEngine(open(), restoreBrushes());
+        library = library(this);
+        Library.waitForQueue();     // saves from an earlier copy of this screen
+        try {
+            library.adopt(new File(getFilesDir(), "current.sketch"));
+        } catch (IOException e) {
+            Log.e(TAG, "cannot move the old drawing", e);
+        }
+        engine = new DrawingEngine(Document.blank(), restoreBrushes());
+        engine.close();
+        load();
 
         root = new FrameLayout(this);
         page = new SketchView(this, engine, this);
@@ -87,28 +106,406 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         setToolbarShown(preferences().getBoolean("toolbar", true));
     }
 
-    private Document open() {
-        // Saves from an earlier copy of this screen must finish before reading.
+    static Library library(Context c) {
+        return new Library(new File(c.getFilesDir(), "books"));
+    }
+
+    // ----- pages -----
+
+    /** Opens the page last worked on. The engine must have let go of the one before. */
+    private void load() {
+        file = null;
         try {
-            STORAGE.submit(new Runnable() {
-                @Override public void run() {
-                }
-            }).get();
-        } catch (Exception e) {
-            Log.w(TAG, "waiting for storage", e);
-        }
-        if (DocumentStore.exists(file)) {
+            book = library.current();
+            pageName = book.open;
+            File f = library.file(book, pageName);
+            Document d;
             try {
-                return DocumentStore.load(file);
+                d = DocumentStore.exists(f) ? DocumentStore.load(f) : Document.blank();
             } catch (IOException e) {
-                Log.e(TAG, "cannot open the last drawing", e);
-                File kept = new File(getFilesDir(), "unreadable-" + System.currentTimeMillis() + ".sketch");
-                file.renameTo(kept);
-                toast("The last drawing could not be opened, so this is a new page. "
-                        + "The old file was kept.");
+                Log.e(TAG, "cannot open the page", e);
+                f.renameTo(new File(f.getParentFile(), "unreadable-" + System.currentTimeMillis() + ".damaged"));
+                toast("This page could not be opened, so it is empty now. The old file was kept.");
+                d = Document.blank();
             }
+            engine.setDocument(d);
+            file = f;
+            boolean pictured = DocumentStore.thumbnailOf(f).exists() || !DocumentStore.exists(f);
+            savedChanges = pictured ? engine.changes() : -1;
+        } catch (IOException e) {
+            Log.e(TAG, "cannot read the sketchbooks", e);
+            toast("The sketchbook could not be opened: " + e.getMessage());
+        } catch (OutOfMemoryError e) {
+            Log.e(TAG, "no memory to open the page", e);
+            toast("There is not enough memory to open this page. Close other apps and try again.");
         }
-        return Document.blank();
+    }
+
+    /** Saves the open page; returns false if that is not possible now. */
+    private boolean saveNow() {
+        page.endTouch();
+        save();
+        Library.waitForQueue();
+        if (file != null && (savedChanges != engine.changes() || saveFailed)) {
+            saveFailed = false;
+            savedChanges = -1;
+            toast("This page could not be saved, so it stays open. Is the tablet's storage full?");
+            return false;
+        }
+        return true;
+    }
+
+    private void openPage(String bookId, String name) {
+        closePanel();
+        if (!saveNow()) {
+            return;
+        }
+        handler.removeCallbacks(autosave);
+        try {
+            library.open(bookId, name);
+        } catch (IOException e) {
+            Log.e(TAG, "cannot change the page", e);
+            toast("The page could not be opened: " + e.getMessage());
+            return;
+        }
+        engine.close();
+        load();
+        page.documentChanged();
+        updateButtons();
+    }
+
+    private interface MakePage {
+        String make() throws IOException;
+    }
+
+    private void openNew(MakePage maker) {
+        closePanel();
+        if (!saveNow()) {
+            return;
+        }
+        try {
+            openPage(book.id, maker.make());
+        } catch (IOException e) {
+            Log.e(TAG, "cannot add a page", e);
+            toast("No page could be added: " + e.getMessage());
+        }
+    }
+
+    private View pagesPanel() {
+        LinearLayout p = Panels.menu(this, book == null ? "Pages" : book.name);
+        if (book != null) {
+            final int at = book.pages.indexOf(pageName);
+            p.addView(Theme.text(this, "Page " + (at + 1) + " of " + book.pages.size(), 16, Theme.SOFT));
+            LinearLayout turn = new LinearLayout(this);
+            turnButton(turn, "Page before", at - 1);
+            turnButton(turn, "Next page", at + 1);
+            p.addView(turn, new LinearLayout.LayoutParams(Theme.dp(this, 320), -2));
+            Panels.addAction(p, "New page", "After this one", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    openNew(new MakePage() {
+                        @Override public String make() throws IOException {
+                            return library.addPage(book.id, pageName);
+                        }
+                    });
+                }
+            });
+            Panels.addAction(p, "Duplicate page", "Same layers, to change a little", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    openNew(new MakePage() {
+                        @Override public String make() throws IOException {
+                            return library.duplicatePage(book.id, pageName);
+                        }
+                    });
+                }
+            });
+        }
+        Panels.addAction(p, "All pages and sketchbooks", "Look, sort, rename, delete", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closePanel();
+                if (saveNow()) {
+                    startActivityForResult(new Intent(MainActivity.this, GalleryActivity.class)
+                            .putExtra(GalleryActivity.BOOK, book == null ? null : book.id)
+                            .putExtra(GalleryActivity.PAGE, pageName), GALLERY);
+                }
+            }
+        });
+        return p;
+    }
+
+    private void turnButton(LinearLayout row, String name, final int to) {
+        View b = Theme.smallButton(this, name, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                openPage(book.id, book.pages.get(to));
+                openPanel(Icon.BOOK, pagesPanel());     // to turn on without opening it again
+            }
+        });
+        Theme.setUsable(b, to >= 0 && to < book.pages.size());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
+        lp.setMargins(0, Theme.dp(this, 8), Theme.dp(this, 6), Theme.dp(this, 8));
+        row.addView(b, lp);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (request == GALLERY) {
+            boolean chosen = result == RESULT_OK && data != null;
+            String bookId = chosen ? data.getStringExtra(GalleryActivity.BOOK) : book == null ? "" : book.id;
+            String name = chosen ? data.getStringExtra(GalleryActivity.PAGE) : pageName;
+            Library.waitForQueue();
+            try {
+                Library.Book found = null;
+                for (Library.Book b : library.books()) {
+                    found = b.id.equals(bookId) && b.pages.contains(name) ? b : found;
+                }
+                if (found != null && name.equals(pageName) && bookId.equals(book.id)) {
+                    book = found;                       // still here; perhaps renamed or moved
+                } else {
+                    Library.Book b = found != null ? found : library.current();
+                    openPage(b.id, found != null ? name : b.open);
+                }
+            } catch (IOException e) {
+                Log.e(TAG, "after the gallery", e);
+                toast("The sketchbooks could not be read: " + e.getMessage());
+            }
+        } else if (request == IMPORT && result == RESULT_OK && data != null && data.getData() != null) {
+            readPicture(data.getData());
+        }
+    }
+
+    // ----- tracing: importing a picture and cutting out of it -----
+
+    private void choosePicture() {
+        Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(Intent.createChooser(i, "Choose a picture"), IMPORT);
+        } catch (ActivityNotFoundException e) {
+            toast("This tablet has no app for choosing pictures.");
+        }
+    }
+
+    private void readPicture(final Uri source) {
+        toast("Opening the picture...");
+        Library.QUEUE.execute(new Runnable() {
+            @Override public void run() {
+                Bitmap b = null;
+                String problem = null;
+                try {
+                    b = PictureImporter.read(MainActivity.this, source);
+                } catch (IOException e) {
+                    Log.e(TAG, "import failed", e);
+                    problem = "Not imported: " + e.getMessage();
+                }
+                final Bitmap found = b;
+                final String message = problem;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (found == null) {
+                            toast(message);
+                        } else if (!isFinishing()) {
+                            placePicture(found);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void placePicture(Bitmap b) {
+        endMode();
+        importing = b;
+        page.startPlacing(b);
+        ModeBar bar = new ModeBar(this, "Slide the picture into place. Pinch to change its size.");
+        bar.add("Turn", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                page.turnPlaced();
+            }
+        });
+        bar.add("Cancel", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                endMode();
+            }
+        });
+        bar.add("Use it", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean added = engine.addPicture(importing, page.placement());
+                endMode();
+                if (added) {
+                    onDrawingChanged();
+                    toast("Draw over it. The picture is locked; Layers makes it fainter, stronger or hidden.");
+                } else {
+                    toast("There is no room for another layer. Merge or delete one first.");
+                }
+            }
+        });
+        beginMode(bar);
+    }
+
+    private void startCutting(int layer) {
+        closePanel();
+        if (engine.document().layers.size() >= engine.maxLayers()) {
+            toast("There is no room for another layer. Merge or delete one first.");
+            return;
+        }
+        try {
+            page.startCutting(engine.document().layers.get(layer));
+        } catch (OutOfMemoryError e) {
+            toast("There is not enough memory for that. Merge or delete a layer first.");
+            return;
+        }
+        cutLayer = layer;
+        ModeBar bar = new ModeBar(this, "Draw a loop round the figure. More loops add to it. Two fingers zoom.");
+        final TextView[] kind = new TextView[1];
+        kind[0] = bar.add("Loops add", false, new View.OnClickListener() {
+            private boolean adds = true;
+
+            @Override public void onClick(View v) {
+                adds = !adds;
+                page.setCutAdds(adds);
+                kind[0].setText(adds ? "Loops add" : "Loops remove");
+            }
+        });
+        bar.add("Clear", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                page.clearCut();
+            }
+        });
+        bar.add("Cancel", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                endMode();
+            }
+        });
+        bar.add("Take it out", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                askWhatStays();
+            }
+        });
+        beginMode(bar);
+    }
+
+    private void askWhatStays() {
+        if (!page.hasCut()) {
+            toast("First draw a loop round the figure.");
+        } else if (!engine.document().layers.get(cutLayer).picture) {
+            finishCut(null);        // a drawing has nothing around it to fill in from
+        } else {
+            Ask.choice(this, "What should be left behind it?", new String[]{
+                    "Fill it in from the surroundings", "Leave a gap"}, new Ask.OnChoice() {
+                @Override public void onChoice(int which) {
+                    if (which == 0) {
+                        fillGap();
+                    } else {
+                        finishCut(null);
+                    }
+                }
+            });
+        }
+    }
+
+    private void fillGap() {
+        final Layer layer = engine.document().layers.get(cutLayer);
+        final Bitmap mask = page.cutMask();
+        final AtomicBoolean stop = new AtomicBoolean();
+        final ProgressDialog wait = new ProgressDialog(this);
+        wait.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        wait.setMessage("Filling in the gap...");
+        wait.setProgressNumberFormat(null);
+        wait.setCanceledOnTouchOutside(false);
+        wait.setButton(DialogInterface.BUTTON_NEGATIVE, "Stop", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int which) {
+                d.cancel();
+            }
+        });
+        wait.setOnCancelListener(new DialogInterface.OnCancelListener() {
+            @Override public void onCancel(DialogInterface d) {
+                stop.set(true);
+            }
+        });
+        wait.show();
+        new Thread("fill-gap") {
+            @Override public void run() {
+                Bitmap result = null;
+                boolean memory = true;
+                try {
+                    result = withoutFigure(layer.bitmap, mask, new GapFiller.Progress() {
+                        @Override public boolean at(float done) {
+                            wait.setProgress(Math.round(done * 100));       // may be called from any thread
+                            return !stop.get();
+                        }
+                    });
+                } catch (OutOfMemoryError e) {
+                    Log.e(TAG, "no memory to fill the gap", e);
+                    memory = false;
+                }
+                final Bitmap behind = result;
+                final boolean enough = memory;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
+                        wait.dismiss();
+                        if (behind != null && !stop.get()) {
+                            finishCut(behind);
+                        } else if (!enough) {
+                            toast("There is not enough memory to fill it in. Leave a gap instead.");
+                        }
+                    }
+                });
+            }
+        }.start();
+    }
+
+    /** The layer with its figure replaced by what is around it, or null if given up. */
+    private static Bitmap withoutFigure(Bitmap from, Bitmap mask, GapFiller.Progress progress) {
+        int w = from.getWidth(), h = from.getHeight(), row = mask.getRowBytes();
+        ByteBuffer alpha = ByteBuffer.allocate(row * h);
+        mask.copyPixelsToBuffer(alpha);
+        boolean[] gap = new boolean[w * h];
+        for (int i = 0; i < gap.length; i++) {
+            gap[i] = alpha.get(i / w * row + i % w) != 0;
+        }
+        GapFiller.grow(gap, w, h, 4);
+        int[] pixels = new int[w * h];
+        from.getPixels(pixels, 0, w, 0, 0, w, h);
+        if (!GapFiller.fill(pixels, w, h, gap, progress)) {
+            return null;
+        }
+        Bitmap result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        result.setPixels(pixels, 0, w, 0, 0, w, h);
+        return result;
+    }
+
+    private void finishCut(Bitmap behind) {
+        boolean picture = engine.document().layers.get(cutLayer).picture;
+        boolean done = engine.cutOut(cutLayer, page.cutMask(), behind);
+        endMode();
+        onDrawingChanged();
+        toast(!done ? "There is not enough memory for that. Merge or delete a layer first."
+                : picture ? "Done. The figure is kept on the hidden layer \"Cut-out\"."
+                : "Done. The figure is on its own layer, \"Cut-out\".");
+    }
+
+    private void beginMode(ModeBar bar) {
+        closePanel();
+        toolbar.setVisibility(View.GONE);
+        showHandle.setVisibility(View.GONE);
+        modeBar = bar.view();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        lp.topMargin = Theme.dp(this, 8);
+        root.addView(modeBar, lp);
+    }
+
+    private void endMode() {
+        if (modeBar != null) {
+            root.removeView(modeBar);
+            modeBar = null;
+            page.stopPlacing();
+            page.stopCutting();
+            if (importing != null) {
+                importing.recycle();
+                importing = null;
+            }
+            setToolbarShown(preferences().getBoolean("toolbar", true));
+        }
     }
 
     private void buildToolbar() {
@@ -124,6 +521,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         undo = add(Icon.UNDO, "Undo");
         redo = add(Icon.REDO, "Redo");
         add(Icon.FIT, "Show whole page");
+        add(Icon.BOOK, "Pages");
         add(Icon.MENU, "Menu");
         add(Icon.HIDE, "Hide toolbar");
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.LEFT | Gravity.CENTER_VERTICAL);
@@ -197,6 +595,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             case FIT:
                 page.fit();
                 break;
+            case BOOK:
+                if (!wasOpen) {
+                    openPanel(icon, pagesPanel());
+                }
+                break;
             case MENU:
                 if (!wasOpen) {
                     openPanel(icon, menuPanel());
@@ -218,7 +621,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             }
 
             @Override public void onSavePreset() {
-                askName("Name for this brush", engine.brushes.current().tool.label, new OnName() {
+                Ask.name(MainActivity.this, "Name for this brush", engine.brushes.current().tool.label, new Ask.OnName() {
                     @Override public void onName(String name) {
                         if (!engine.brushes.addPreset(name)) {
                             toast("There are too many brushes. Delete one of your own first.");
@@ -267,13 +670,23 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             }
 
             @Override public void onRenameLayer() {
-                askName("Name for this layer", engine.document().activeLayer().name, new OnName() {
+                Ask.name(MainActivity.this, "Name for this layer", engine.document().activeLayer().name, new Ask.OnName() {
                     @Override public void onName(String name) {
                         engine.renameLayer(name);
                         layerPanel.rebuild();
                         onDrawingChanged();
                     }
                 });
+            }
+
+            @Override public void onSaveLayer() {
+                closePanel();
+                Layer layer = engine.document().activeLayer();
+                export(layer.bitmap.copy(Bitmap.Config.ARGB_8888, false));
+            }
+
+            @Override public void onCutOut() {
+                startCutting(engine.document().active);
             }
 
             @Override public void onMessage(String message) {
@@ -283,41 +696,20 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         return layerPanel.view();
     }
 
-    private interface OnName {
-        void onName(String name);
-    }
-
-    private void askName(String title, String now, final OnName action) {
-        final EditText text = new EditText(this);
-        text.setSingleLine();
-        text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        text.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI
-                | EditorInfo.IME_ACTION_DONE);
-        text.setText(now);
-        text.selectAll();
-        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(text)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("OK", new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        String name = text.getText().toString().trim();
-                        if (!name.isEmpty()) {
-                            action.onName(name.length() > 40 ? name.substring(0, 40) : name);
-                        }
-                    }
-                }).create();
-        text.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-            @Override public boolean onEditorAction(TextView v, int action, KeyEvent e) {
-                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();   // "Done" key
-                return true;
+    private View menuPanel() {
+        LinearLayout menu = Panels.menu(this, "Sketchbook");
+        Panels.addAction(menu, "Import picture", "Faintly behind, to trace or draw over", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closePanel();
+                choosePicture();
             }
         });
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
-        dialog.show();
-    }
-
-    private View menuPanel() {
-        LinearLayout menu = Panels.menu(this);
-        Panels.addAction(menu, "Save picture", "PNG in Pictures/Sketchbook", new View.OnClickListener() {
+        Panels.addAction(menu, "Cut out a figure", "Take it out of the imported picture", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startCutting(engine.cutTarget());
+            }
+        });
+        Panels.addAction(menu, "Save picture", "All of it, or only your drawing", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();
                 savePicture();
@@ -326,6 +718,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         Panels.addAction(menu, "Clear layer", "Undo brings it back", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();
+                if (engine.document().activeLayer().locked) {
+                    onLayerClosed();
+                }
                 page.redraw(engine.clear());
                 onDrawingChanged();
             }
@@ -394,8 +789,10 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         colorUsed |= !engine.brushes.erasing();
     }
 
-    @Override public void onLayerHidden() {
-        toast("This layer is hidden. Show it, or choose another one, in Layers.");
+    @Override public void onLayerClosed() {
+        toast(engine.document().activeLayer().locked
+                ? "This layer is locked. Choose another one, or unlock it, in Layers."
+                : "This layer is hidden. Show it, or choose another one, in Layers.");
         handler.postDelayed(autosave, AUTOSAVE_AFTER_MS);      // the touch had put it off
     }
 
@@ -424,7 +821,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         }
         saveBrushes();      // here too, so that a crash does not lose them
         final int version = engine.changes();
-        if (version == savedChanges) {
+        final File target = file;
+        if (version == savedChanges || target == null) {
             return;
         }
         final DocumentStore.Snapshot copy;
@@ -439,12 +837,14 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             return;
         }
         savedChanges = version;
-        STORAGE.execute(new Runnable() {
+        Library.QUEUE.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    copy.write(file);
+                    copy.write(target);
+                    saveFailed = false;
                 } catch (final IOException e) {
                     Log.e(TAG, "autosave failed", e);
+                    saveFailed = true;
                     handler.post(new Runnable() {
                         @Override public void run() {
                             savedChanges = -1;      // so that the next save tries again
@@ -457,14 +857,19 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     }
 
     private void savePicture() {
-        final Bitmap picture;
-        try {
-            picture = engine.document().flatten();
-        } catch (OutOfMemoryError e) {
-            toast("Not enough memory to save a picture right now.");
-            return;
-        }
-        STORAGE.execute(new Runnable() {
+        Ask.look(this, engine.document().showsPicture(), new Ask.OnLook() {
+            @Override public void onLook(Document.Look look) {
+                try {
+                    export(engine.document().flatten(look));
+                } catch (OutOfMemoryError e) {
+                    toast("Not enough memory to save a picture right now.");
+                }
+            }
+        });
+    }
+
+    private void export(final Bitmap picture) {
+        Library.QUEUE.execute(new Runnable() {
             @Override public void run() {
                 String message;
                 try {
@@ -537,7 +942,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     }
 
     @Override public void onBackPressed() {
-        if (panel != null) {
+        if (modeBar != null) {
+            endMode();
+        } else if (panel != null) {
             closePanel();
         } else {
             super.onBackPressed();

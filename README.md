@@ -10,9 +10,9 @@ Turns an old Android tablet into a sketchpad, both stand-alone and for live draw
 
 | Package | Job |
 |---|---|
-| `engine` | Document, layers, brushes, stroke smoothing, undo |
+| `engine` | Document, layers, brushes, stroke smoothing, undo, filling gaps in pictures |
 | `input` | Touch events to strokes, touchscreen measurements |
-| `storage` | `.sketch` files, PNG export |
+| `storage` | Sketchbooks and pages, `.sketch` files, picture import and export |
 | `net` | Connection to the PC |
 | `ui` | Page, toolbar, panels |
 

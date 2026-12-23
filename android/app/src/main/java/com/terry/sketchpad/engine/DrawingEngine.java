@@ -2,6 +2,7 @@ package com.terry.sketchpad.engine;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -61,10 +62,21 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         this.document = document;
         history = new UndoHistory(undoBytes);
         drawing = false;
-        sheet = document.sheet();
-        sheetCanvas = new Canvas(sheet);
+        if (sheet == null || sheet.getWidth() != document.width || sheet.getHeight() != document.height) {
+            sheet = document.sheet();
+            sheetCanvas = new Canvas(sheet);
+        }
         columns = (document.width + TILE - 1) / TILE;
         touched = new boolean[columns * ((document.height + TILE - 1) / TILE)];
+    }
+
+    /** Lets go of the drawing and its undo steps, to make room before the next one is opened. */
+    public void close() {
+        discard();
+        Document none = new Document(document.width, document.height);
+        none.layers.add(new Layer(sheet, ""));
+        none.activeLayer().locked = true;
+        setDocument(none);
     }
 
     public Document document() { return document; }
@@ -77,14 +89,14 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     // ----- strokes; each method returns the page area to redraw -----
 
-    /** Does nothing if the active layer is hidden: ask isDrawing() afterwards. */
+    /** Does nothing if the active layer is hidden or locked: ask isDrawing() afterwards. */
     public Rect begin(float x, float y) {
         if (drawing) {
             finishEarly();
         }
         dirty.setEmpty();
         Layer layer = document.activeLayer();
-        if (!layer.visible) {
+        if (!layer.visible || layer.locked) {
             return dirty;
         }
         brush = brushes.current().copy();       // changing settings must not affect this stroke
@@ -184,6 +196,11 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     public void drawPage(Canvas c, boolean smooth) {
         paper.setColor(document.paper);
         c.drawRect(0, 0, document.width, document.height, paper);
+        drawLayers(c, smooth);
+    }
+
+    /** The layers without paper, so that something can be shown beneath them. */
+    public void drawLayers(Canvas c, boolean smooth) {
         blend.setFilterBitmap(smooth);
         for (int i = 0; i < document.layers.size(); i++) {
             Layer layer = document.layers.get(i);
@@ -280,9 +297,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         }
         Layer from = document.activeLayer();
         new Canvas(b).drawBitmap(from.bitmap, 0, 0, null);
-        Layer copy = new Layer(b, from.name.endsWith(" copy") ? from.name : from.name + " copy");
-        copy.opacity = from.opacity;
-        copy.visible = from.visible;
+        Layer copy = like(from, b, from.name.endsWith(" copy") ? from.name : from.name + " copy");
         return insert(copy);
     }
 
@@ -291,6 +306,140 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         after.add(document.active + 1, layer);
         change(after, document.active + 1);
         return true;
+    }
+
+    // ----- imported pictures -----
+
+    public static final float FAINT = 0.35f;
+
+    /**
+     * Puts a picture faintly behind the drawing, locked, and leaves a layer
+     * above it ready to draw on.
+     *
+     * @param place where the picture goes on the page
+     */
+    public boolean addPicture(Bitmap picture, Matrix place) {
+        finishEarly();
+        int at = 0;
+        for (int i = 0; i < document.layers.size(); i++) {
+            at = document.layers.get(i).picture ? i + 1 : at;       // in front of earlier pictures
+        }
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        Layer drawOn = document.activeLayer().locked ? null : document.activeLayer();
+        for (int i = at; i < after.size() && drawOn == null; i++) {
+            drawOn = after.get(i).locked ? null : after.get(i);
+        }
+        if (after.size() + (drawOn == null ? 2 : 1) > maxLayers()) {
+            return false;
+        }
+        Bitmap b = newSheet();
+        Bitmap empty = b == null || drawOn != null ? null : newSheet();
+        if (b == null || drawOn == null && empty == null) {
+            return false;
+        }
+        drawFinely(new Canvas(b), picture, place);
+        Layer layer = new Layer(b, "Picture");
+        layer.picture = true;
+        layer.locked = true;
+        layer.opacity = FAINT;
+        after.add(at, layer);
+        if (drawOn == null) {
+            drawOn = new Layer(empty, freeName());
+            after.add(at + 1, drawOn);
+        }
+        change(after, after.indexOf(drawOn));
+        return true;
+    }
+
+    /** Halves a large picture first as often as needed; shrinking in one go would lose fine lines. */
+    private static void drawFinely(Canvas c, Bitmap picture, Matrix place) {
+        Paint fine = new Paint(Paint.FILTER_BITMAP_FLAG);
+        Matrix m = new Matrix(place);
+        Bitmap b = picture;
+        while (m.mapRadius(1) <= 0.5f && Math.min(b.getWidth(), b.getHeight()) > 1) {
+            Bitmap half;
+            try {
+                half = Bitmap.createScaledBitmap(b, b.getWidth() / 2, b.getHeight() / 2, true);
+            } catch (OutOfMemoryError e) {
+                break;
+            }
+            m.preScale(b.getWidth() / (float) half.getWidth(), b.getHeight() / (float) half.getHeight());
+            if (b != picture) {
+                b.recycle();
+            }
+            b = half;
+        }
+        c.drawBitmap(b, m, fine);
+        if (b != picture) {
+            b.recycle();
+        }
+    }
+
+    /** The layer "Cut out" is meant for: the chosen one, or else the picture in front. */
+    public int cutTarget() {
+        Layer active = document.activeLayer();
+        if (!active.picture) {
+            for (int i = document.layers.size() - 1; i >= 0; i--) {
+                Layer l = document.layers.get(i);
+                if (l.picture && l.visible) {
+                    return i;
+                }
+            }
+        }
+        return document.active;
+    }
+
+    /**
+     * Splits a layer in two, as one step for undo.
+     *
+     * @param mask   ALPHA_8, page size: what belongs to the figure
+     * @param behind what the layer looks like without it, or null to leave a gap
+     */
+    public boolean cutOut(int index, Bitmap mask, Bitmap behind) {
+        finishEarly();
+        if (document.layers.size() + 1 > maxLayers()) {
+            return false;
+        }
+        Layer from = document.layers.get(index);
+        Bitmap figure = newSheet();
+        Bitmap rest = figure == null ? null : behind != null ? behind : newSheet();
+        if (rest == null) {
+            return false;
+        }
+        Canvas c = new Canvas(figure);
+        c.drawBitmap(mask, 0, 0, null);
+        Paint p = new Paint();
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        c.drawBitmap(from.bitmap, 0, 0, p);
+        if (behind == null) {
+            c = new Canvas(rest);
+            c.drawBitmap(from.bitmap, 0, 0, null);
+            c.drawBitmap(mask, 0, 0, eraseWith());
+        }
+        Layer a = like(from, rest, from.name), b = like(from, figure, "Cut-out");
+        // Out of the way at first, so that the result can be seen.
+        b.visible = !from.picture;
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.set(index, a);
+        after.add(index + 1, b);
+        int active = document.active;
+        change(after, active > index ? active + 1 : active);
+        return true;
+    }
+
+    private Paint eraseWith() {
+        Paint p = new Paint();
+        p.setXfermode(rubOut);
+        return p;
+    }
+
+    private static Layer like(Layer from, Bitmap b, String name) {
+        Layer l = new Layer(b, name);
+        l.opacity = from.opacity;
+        l.visible = from.visible;
+        l.locked = from.locked;
+        l.picture = from.picture;
+        return l;
     }
 
     private String freeName() {
@@ -382,6 +531,9 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     public Rect clear() {
         finishEarly();
         Layer layer = document.activeLayer();
+        if (layer.locked) {
+            return new Rect();
+        }
         Rect all = new Rect(0, 0, document.width, document.height);
         history.begin(layer);
         history.willChange(all);
@@ -399,6 +551,12 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     public void setLayerVisible(int index, boolean visible) {
         finishEarly();
         document.layers.get(index).visible = visible;
+        changes++;
+    }
+
+    public void setLayerLocked(boolean locked) {
+        finishEarly();
+        document.activeLayer().locked = locked;
         changes++;
     }
 

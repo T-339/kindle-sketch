@@ -8,6 +8,8 @@ public final class Layer {
     public String name;
     public float opacity = 1f;
     public boolean visible = true;
+    public boolean locked;          // cannot be drawn on
+    public boolean picture;         // imported, to trace or draw over; not part of the user's own drawing
 
     private int version;            // rises whenever the pixels change
     private int savedVersion = -1;

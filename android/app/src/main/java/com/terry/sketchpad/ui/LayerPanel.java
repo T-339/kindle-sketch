@@ -21,6 +21,9 @@ public final class LayerPanel {
         /** The page looks different now. */
         void onLayersChanged();
         void onRenameLayer();
+        /** Save the chosen layer alone as a picture. */
+        void onSaveLayer();
+        void onCutOut();
         void onMessage(String message);
     }
 
@@ -101,7 +104,7 @@ public final class LayerPanel {
                     }
                 }});
         buttons(new String[]{"Merge down", "Merge all", "Clear", "Rename"},
-                new boolean[]{engine.canMergeDown(), visible(d) > 1, true, true}, new Runnable[]{new Runnable() {
+                new boolean[]{engine.canMergeDown(), visible(d) > 1, !active.locked, true}, new Runnable[]{new Runnable() {
                     @Override public void run() {
                         check(engine.mergeDown());
                     }
@@ -116,6 +119,20 @@ public final class LayerPanel {
                 }, new Runnable() {
                     @Override public void run() {
                         listener.onRenameLayer();
+                    }
+                }});
+        buttons(new String[]{active.locked ? "Unlock" : "Lock", "Save", "Cut out"},
+                new boolean[]{true, true, active.visible && room}, new Runnable[]{new Runnable() {
+                    @Override public void run() {
+                        engine.setLayerLocked(!active.locked);
+                    }
+                }, new Runnable() {
+                    @Override public void run() {
+                        listener.onSaveLayer();
+                    }
+                }, new Runnable() {
+                    @Override public void run() {
+                        listener.onCutOut();
                     }
                 }});
     }
@@ -178,8 +195,10 @@ public final class LayerPanel {
         }), new LinearLayout.LayoutParams(side, side));
         row.addView(new Thumbnail(context, d, layer),
                 new LinearLayout.LayoutParams(Theme.dp(context, 76), Theme.dp(context, 48)));
-        TextView name = Theme.text(context, layer.name
-                + (layer.opacity < 0.995f ? "\n" + Panels.percent(layer.opacity) : ""), 15, Theme.TEXT);
+        String note = (layer.opacity < 0.995f ? "  " + Panels.percent(layer.opacity) : "")
+                + (layer.locked ? "  locked" : "");
+        TextView name = Theme.text(context, layer.name + (note.isEmpty() ? "" : "\n" + note.trim()),
+                15, Theme.TEXT);
         name.setPadding(Theme.dp(context, 10), 0, 0, 0);
         name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);

@@ -80,8 +80,8 @@ public final class Panels {
         return Math.round(v * 100) + "%";
     }
 
-    public static LinearLayout menu(Context c) {
-        return panel(c, "Sketchbook");
+    public static LinearLayout menu(Context c, String title) {
+        return panel(c, title);
     }
 
     public static void addAction(LinearLayout menu, String title, String note, View.OnClickListener action) {

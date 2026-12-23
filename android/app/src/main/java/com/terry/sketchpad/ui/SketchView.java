@@ -3,8 +3,12 @@ package com.terry.sketchpad.ui;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.SystemClock;
@@ -13,6 +17,7 @@ import android.view.View;
 
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
+import com.terry.sketchpad.engine.Layer;
 import com.terry.sketchpad.input.StrokePointer;
 
 /**
@@ -28,8 +33,8 @@ public final class SketchView extends View implements StrokePointer.Listener {
         void onStrokeStarted();
         /** A stroke ended or was taken back. */
         void onDrawingChanged();
-        /** The user tried to draw on a hidden layer. */
-        void onLayerHidden();
+        /** The user tried to draw on a hidden or locked layer. */
+        void onLayerClosed();
         /** While picking a colour; last is true when the finger is lifted. */
         void onColorPicked(int color, boolean last);
     }
@@ -61,6 +66,17 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private boolean picking;
     private boolean closing;                // this touch closed a panel and has not moved far yet
     private float startX, startY;
+
+    private Bitmap placed;                  // an imported picture being put into place
+    private final Matrix place = new Matrix();
+    private int placeFingers;
+
+    private Layer cutting;                  // the layer a figure is being cut out of
+    private Bitmap mask;                    // what has been outlined so far, ALPHA_8
+    private boolean cutAdds, anyCut;
+    private final Path loop = new Path();
+    private final RectF loopBounds = new RectF();
+    private final Paint cutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     public SketchView(Context context, DrawingEngine engine, Listener listener) {
         super(context);
@@ -105,7 +121,11 @@ public final class SketchView extends View implements StrokePointer.Listener {
         c.drawColor(Theme.DESK);
         c.save();
         c.concat(toScreen);
-        if (flat != null) {
+        if (placed != null) {
+            drawPlacing(c);
+        } else if (cutting != null) {
+            drawCutting(c);
+        } else if (flat != null) {
             picture.setFilterBitmap(smooth);
             c.drawBitmap(flat, 0, 0, picture);
         } else {
@@ -121,10 +141,13 @@ public final class SketchView extends View implements StrokePointer.Listener {
         rect.union(tail);
         rect.union(oldTail);
         oldTail.set(tail);
-        if (rect.isEmpty()) {
-            return;
+        if (!rect.isEmpty()) {
+            repaint(rect);
         }
-        mapped.set(rect);
+    }
+
+    private void repaint(Rect pageArea) {
+        mapped.set(pageArea);
         toScreen.mapRect(mapped);
         invalidate((int) Math.floor(mapped.left) - 1, (int) Math.floor(mapped.top) - 1,
                 (int) Math.ceil(mapped.right) + 1, (int) Math.ceil(mapped.bottom) + 1);
@@ -136,6 +159,10 @@ public final class SketchView extends View implements StrokePointer.Listener {
         int action = e.getActionMasked();
         if (picking) {
             pickAt(e, action);
+            return true;
+        }
+        if (placed != null) {
+            movePlaced(e, action);
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) {
@@ -196,7 +223,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
 
     /** Joining the layers once is far quicker than on every step of a zoom. */
     private void makeFlat() {
-        if (flat == null && engine.document().layers.size() > 1) {
+        if (flat == null && cutting == null && engine.document().layers.size() > 1) {
             try {
                 flat = engine.document().flatten();
             } catch (OutOfMemoryError e) {
@@ -211,6 +238,185 @@ public final class SketchView extends View implements StrokePointer.Listener {
             flat = null;
             invalidate();
         }
+    }
+
+    /** For when the engine has been given another drawing. */
+    public void documentChanged() {
+        dropFlat();
+        oldTail.setEmpty();
+        fit();
+    }
+
+    // ----- putting an imported picture into place -----
+
+    public void startPlacing(Bitmap b) {
+        endTouch();
+        placed = b;
+        Document d = engine.document();
+        float scale = Math.min(d.width / (float) b.getWidth(), d.height / (float) b.getHeight());
+        place.setScale(scale, scale);
+        place.postTranslate((d.width - b.getWidth() * scale) / 2, (d.height - b.getHeight() * scale) / 2);
+        placeFingers = 0;
+        fit();
+    }
+
+    /** A quarter turn to the right, still showing the whole picture. */
+    public void turnPlaced() {
+        Document d = engine.document();
+        place.postRotate(90, d.width / 2f, d.height / 2f);
+        invalidate();
+    }
+
+    /** Where the picture is on the page. */
+    public Matrix placement() {
+        return new Matrix(place);
+    }
+
+    public void stopPlacing() {
+        placed = null;
+        invalidate();
+    }
+
+    private void drawPlacing(Canvas c) {
+        Document d = engine.document();
+        c.clipRect(0, 0, d.width, d.height);
+        c.drawColor(d.paper);
+        picture.setFilterBitmap(placeFingers == 0);     // quick while moving, fine when still
+        picture.setAlpha(170);
+        c.drawBitmap(placed, place, picture);
+        picture.setAlpha(255);
+        engine.drawLayers(c, smooth);
+    }
+
+    private void movePlaced(MotionEvent e, int action) {
+        boolean over = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+        int fingers = over || action == MotionEvent.ACTION_POINTER_UP ? 0 : Math.min(2, e.getPointerCount());
+        float x = e.getX(0), y = e.getY(0), spread = 1;
+        if (fingers == 2) {
+            spread = Math.max(10f, (float) Math.hypot(e.getX(1) - x, e.getY(1) - y));
+            x = (x + e.getX(1)) / 2;
+            y = (y + e.getY(1)) / 2;
+        }
+        if (action == MotionEvent.ACTION_MOVE && fingers == placeFingers) {
+            Matrix before = new Matrix(place);
+            toPage(lastMidX, lastMidY);
+            float px = point[0], py = point[1];
+            place.postScale(spread / lastSpread, spread / lastSpread, px, py);
+            place.postTranslate((x - lastMidX) / zoom, (y - lastMidY) / zoom);
+            if (!placeIsUseful()) {
+                place.set(before);
+            }
+        }
+        placeFingers = fingers;
+        lastSpread = spread;
+        lastMidX = x;
+        lastMidY = y;
+        invalidate();
+    }
+
+    /** Neither lost beyond the edge of the page nor absurdly small or large. */
+    private boolean placeIsUseful() {
+        Document d = engine.document();
+        mapped.set(0, 0, placed.getWidth(), placed.getHeight());
+        place.mapRect(mapped);
+        float side = Math.max(mapped.width(), mapped.height());
+        return side > 60 && side < 12 * d.width
+                && mapped.left < d.width - 40 && mapped.right > 40
+                && mapped.top < d.height - 40 && mapped.bottom > 40;
+    }
+
+    // ----- cutting out a figure -----
+
+    public void startCutting(Layer layer) {
+        endTouch();
+        Document d = engine.document();
+        mask = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ALPHA_8);
+        cutting = layer;
+        cutAdds = true;
+        anyCut = false;
+        invalidate();
+    }
+
+    /** Whether the next loops add to the figure or take away from it. */
+    public void setCutAdds(boolean adds) {
+        cutAdds = adds;
+    }
+
+    public void clearCut() {
+        mask.eraseColor(0);
+        anyCut = false;
+        invalidate();
+    }
+
+    public boolean hasCut() {
+        return anyCut;
+    }
+
+    public Bitmap cutMask() {
+        return mask;
+    }
+
+    public void stopCutting() {
+        endTouch();
+        cutting = null;
+        mask = null;
+        invalidate();
+    }
+
+    /** Only the layer in question, at full strength, so that its edges are easy to follow. */
+    private void drawCutting(Canvas c) {
+        Document d = engine.document();
+        c.clipRect(0, 0, d.width, d.height);
+        c.drawColor(d.paper);
+        picture.setFilterBitmap(smooth);
+        c.drawBitmap(cutting.bitmap, 0, 0, picture);
+        cutPaint.setStyle(Paint.Style.FILL);
+        cutPaint.setColor(0x90E53935);
+        c.drawBitmap(mask, 0, 0, cutPaint);
+        if (!loop.isEmpty()) {
+            cutPaint.setStyle(Paint.Style.STROKE);
+            cutPaint.setStrokeWidth(Theme.dp(getContext(), 4) / zoom);
+            cutPaint.setColor(Color.BLACK);
+            c.drawPath(loop, cutPaint);
+            cutPaint.setStrokeWidth(Theme.dp(getContext(), 2) / zoom);
+            cutPaint.setColor(cutAdds ? Color.WHITE : 0xFFFFC107);
+            c.drawPath(loop, cutPaint);
+        }
+    }
+
+    private void loopTo(float x, float y, boolean first) {
+        toPage(x, y);
+        float px = point[0], py = point[1];
+        int around = 2 + (int) Math.ceil(Theme.dp(getContext(), 4) / zoom);
+        if (first) {
+            loop.rewind();
+            loop.moveTo(px, py);
+            loopBounds.set(px, py, px, py);
+        } else {
+            loop.lineTo(px, py);
+            loopBounds.union(px, py);
+        }
+        rect.set((int) Math.min(px, loopX) - around, (int) Math.min(py, loopY) - around,
+                (int) Math.max(px, loopX) + around, (int) Math.max(py, loopY) + around);
+        loopX = px;
+        loopY = py;
+        repaint(rect);
+    }
+
+    private float loopX, loopY;
+
+    private void endLoop(boolean keep) {
+        if (keep && Math.max(loopBounds.width(), loopBounds.height()) > 6) {     // not a mere tap
+            loop.close();
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            if (!cutAdds) {
+                p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
+            }
+            new Canvas(mask).drawPath(loop, p);
+            anyCut |= cutAdds;
+        }
+        loop.rewind();
+        invalidate();
     }
 
     /** The next touch picks a colour from the page instead of drawing. */
@@ -253,28 +459,44 @@ public final class SketchView extends View implements StrokePointer.Listener {
     @Override public void onStrokeDown(long time, float x, float y, float pressure) {
         startX = x;
         startY = y;
+        if (cutting != null) {
+            loopTo(x, y, true);
+            return;
+        }
         toPage(x, y);
         redraw(engine.begin(point[0], point[1]));
         if (engine.isDrawing()) {
             listener.onStrokeStarted();
         } else {
-            listener.onLayerHidden();
+            listener.onLayerClosed();
         }
     }
 
     @Override public void onStrokeMove(long time, float x, float y, float pressure) {
+        if (cutting != null) {
+            loopTo(x, y, false);
+            return;
+        }
         closing &= Math.hypot(x - startX, y - startY) < Theme.dp(getContext(), 12);
         toPage(x, y);
         redraw(engine.move(point[0], point[1]));
     }
 
     @Override public void onStrokeUp(long time, float x, float y, float pressure) {
+        if (cutting != null) {
+            endLoop(true);
+            return;
+        }
         toPage(x, y);
         redraw(closing ? engine.discard() : engine.finish(point[0], point[1]));
         listener.onDrawingChanged();
     }
 
     @Override public void onStrokeCancel(long time) {
+        if (cutting != null) {
+            endLoop(false);
+            return;
+        }
         redraw(engine.finishEarly());
         listener.onDrawingChanged();
     }

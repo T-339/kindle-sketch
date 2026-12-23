@@ -28,6 +28,33 @@ PART 2: DRAW ON THE TABLET ALONE
   the eye hides or shows a layer. Deleting or merging can be undone.
 * Tap the page to close a panel. That tap does not draw.
 * Menu (three lines) > Save picture puts a PNG in Pictures/Sketchbook.
+* The open book is for PAGES: turn, add or copy a page. "All pages and
+  sketchbooks" shows them all. The three dots under a page or a sketchbook
+  rename, move, copy or delete it. Pages save themselves.
+
+TRACING A PICTURE
+
+1. Copy the picture to the tablet (USB cable, Download or Pictures folder).
+2. Menu > Import picture, and tap it. Slide and pinch it into place, then
+   press "Use it". It lies faintly behind your drawing and is locked, so you
+   cannot draw on it by mistake.
+3. Draw over it. To make it fainter or stronger, open Layers, tap "Picture"
+   and use the opacity slider. Then tap your own layer again to go on drawing.
+4. Menu > Save picture asks what you want: everything, your drawing over the
+   picture at full strength, or only your drawing (on white or see-through).
+   Layers > Save saves only the chosen layer.
+
+TAKING A FIGURE OUT OF THE PICTURE
+
+1. Menu > Cut out a figure. Draw a loop round it, a little outside its edge.
+   More loops add to it. Tap "Loops add" to change to taking away.
+2. Press "Take it out". Choose "Fill it in from the surroundings" or "Leave a
+   gap". Filling in can take half a minute or more. Grass, sky and walls work
+   best. It guesses, so check the result. Undo brings the figure back.
+3. The figure is kept on the hidden layer "Cut-out". Your drawing is in front.
+
+For animation: draw a page, then open book > Duplicate page, change it a little,
+and so on. All pages > "Save all as pictures" numbers them 001, 002, 003.
 * The arrow at the bottom of the toolbar hides it. The one at the left edge
   brings it back.
 * Your drawing saves itself. It is still there after closing the app.

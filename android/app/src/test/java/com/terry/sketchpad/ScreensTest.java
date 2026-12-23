@@ -268,6 +268,143 @@ public class ScreensTest {
         assertEquals("draws in the picked colour", 0xFFB3261E, look(a, "p3").getPixel(300, 600));
     }
 
+    private static GalleryActivity gallery(MainActivity a, ActivityController<GalleryActivity>[] out) throws Exception {
+        press(a, "Pages");
+        press(a, "All pages and sketchbooks");
+        android.content.Intent i = Shadows.shadowOf(a).getNextStartedActivityForResult().intent;
+        out[0] = Robolectric.buildActivity(GalleryActivity.class, i).setup();
+        waitForStorage();
+        return out[0].get();
+    }
+
+    private static void pressInDialog(int item) throws Exception {
+        android.app.AlertDialog d = (android.app.AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(d.isShowing());
+        if (item < 0) {
+            d.getButton(item).performClick();
+        } else {
+            d.getListView().performItemClick(null, item, item);
+        }
+        ShadowLooper.idleMainLooper();
+        waitForStorage();
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test public void pagesAndTheGallery() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "g0");
+        stroke(a, 300, 300, 700, 300);
+        Bitmap one = look(a, "g1");
+        press(a, "Pages");
+        look(a, "pages-panel");
+        press(a, "New page");
+        assertEquals("a new page is empty", Color.WHITE, look(a, "g2").getPixel(300, 300));
+        stroke(a, 300, 500, 700, 500);
+        press(a, "Pages");
+        press(a, "Page before");
+        press(a, "Pages");                  // the panel stays open to turn on
+        assertTrue("page 1 as it was", sameDrawing(one, look(a, "g3")));
+        press(a, "Undo");                   // steps of the other page must not be undone here
+        assertTrue(sameDrawing(one, look(a, "g3")));
+        press(a, "Pages");
+        press(a, "Duplicate page");
+        assertTrue("the copy looks the same", sameDrawing(one, look(a, "g4")));
+        stroke(a, 300, 650, 700, 650);
+
+        ActivityController<GalleryActivity>[] c = new ActivityController[1];
+        GalleryActivity g = gallery(a, c);
+        Bitmap pages = look(g, "gallery-pages");
+        assertNotNull(find(g.getWindow().getDecorView(), "Page 3"));
+        assertNull(find(g.getWindow().getDecorView(), "Page 4"));
+        press(g, "All sketchbooks");
+        look(g, "gallery-books");
+        press(g, "My sketchbook");
+        look(g, "gallery-again");
+        press(g, "More for Page 2");        // the open one
+        pressInDialog(3);
+        pressInDialog(android.app.AlertDialog.BUTTON_POSITIVE);
+        look(g, "gallery-deleted");
+        assertNull(find(g.getWindow().getDecorView(), "Page 3"));
+        press(g, "All sketchbooks");
+        press(g, "Back to the page");
+        assertTrue(g.isFinishing());
+        a.onActivityResult(1, Shadows.shadowOf(g).getResultCode(), Shadows.shadowOf(g).getResultIntent());
+        Bitmap after = look(a, "g5");
+        assertTrue("the page after the deleted one is open", after.getPixel(300, 500) != Color.WHITE);
+        assertEquals(Color.WHITE, after.getPixel(300, 650));
+
+        g = gallery(a, c);
+        look(g, "g6");
+        press(g, "Page 1");
+        a.onActivityResult(1, Shadows.shadowOf(g).getResultCode(), Shadows.shadowOf(g).getResultIntent());
+        assertTrue(sameDrawing(one, look(a, "g7")));
+    }
+
+    /** Compares the page; the toolbar and its undo buttons may differ. */
+    private static boolean sameDrawing(Bitmap a, Bitmap b) {
+        return Bitmap.createBitmap(a, 100, 0, 1180, 800).sameAs(Bitmap.createBitmap(b, 100, 0, 1180, 800));
+    }
+
+    @Test public void traceAPictureAndTakeOutAFigure() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "i0");
+        Bitmap photo = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888);
+        Canvas on = new Canvas(photo);
+        on.drawColor(0xFF4488CC);
+        android.graphics.Paint p = new android.graphics.Paint();
+        p.setColor(0xFFCC3322);
+        on.drawCircle(450, 300, 80, p);
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        photo.compress(Bitmap.CompressFormat.PNG, 100, png);
+        android.net.Uri uri = android.net.Uri.parse("content://pictures/1");
+        Shadows.shadowOf(a.getContentResolver()).registerInputStream(uri,
+                new java.io.ByteArrayInputStream(png.toByteArray()));
+        a.onActivityResult(2, Activity.RESULT_OK, new android.content.Intent().setData(uri));
+        waitForStorage();
+        Bitmap placing = look(a, "placing");
+        assertTrue(Color.red(placing.getPixel(640, 400)) > Color.blue(placing.getPixel(640, 400)));
+        stroke(a, 640, 400, 740, 400);              // moves the picture, does not draw
+        press(a, "Use it");
+        Bitmap traced = look(a, "tracing");
+        int figure = traced.getPixel(740, 400), ground = traced.getPixel(740, 600);
+        assertTrue("faint figure 100 to the right", Color.red(figure) > Color.blue(figure) + 20
+                && Color.green(figure) > 150);
+        stroke(a, 660, 400, 820, 400);
+        press(a, "Layers");
+        look(a, "layers-picture");
+        press(a, "Layers");
+
+        press(a, "Menu");
+        look(a, "menu-new");
+        press(a, "Cut out a figure");
+        look(a, "cut0");
+        for (int i = 0; i <= 40; i++) {
+            double t = i / 40.0 * 2 * Math.PI;
+            touch(a, i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_MOVE,
+                    740 + 125 * (float) Math.cos(t), 400 + 125 * (float) Math.sin(t));
+        }
+        look(a, "cut1");
+        touch(a, MotionEvent.ACTION_UP, 865, 400);
+        Bitmap outlined = look(a, "cut2");
+        assertTrue("marked", outlined.getPixel(740, 500) != outlined.getPixel(740, 600));
+        press(a, "Take it out");
+        pressInDialog(0);
+        for (int i = 0; i < 60 && find(a.getWindow().getDecorView(), "Take it out") != null; i++) {
+            waitForStorage();
+        }
+        Bitmap filled = look(a, "filled");
+        assertTrue("the figure is gone: " + Integer.toHexString(filled.getPixel(740, 440)),
+                Math.abs(Color.red(filled.getPixel(740, 440)) - Color.red(ground)) < 6);
+        assertTrue("the drawing stays", Color.red(filled.getPixel(660, 400)) < 100);
+        press(a, "Layers");
+        look(a, "layers-cut");
+        assertNotNull(find(a.getWindow().getDecorView(), "Show Cut-out"));
+        press(a, "Layers");
+        press(a, "Undo");
+        assertEquals("undo brings the figure back", figure, look(a, "uncut").getPixel(740, 440) | 0xFF000000);
+        a.onBackPressed();
+    }
+
     @Test public void otherScreensOpen() throws Exception {
         ActivityController<TabletActivity> t = Robolectric.buildActivity(TabletActivity.class).setup();
         look(t.get(), "tablet");

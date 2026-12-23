@@ -50,6 +50,7 @@ public final class DocumentStore {
 
         private final String description;
         private final List<Part> parts = new ArrayList<Part>();
+        private Bitmap small;
 
         /** Call on the thread that draws. */
         public Snapshot(Document d) throws IOException {
@@ -68,6 +69,7 @@ public final class DocumentStore {
                         }
                     }
                 }
+                small = d.thumbnail();
             } catch (OutOfMemoryError e) {
                 release();
                 throw e;
@@ -90,6 +92,10 @@ public final class DocumentStore {
                     p.copy = null;
                 }
             }
+            if (small != null) {
+                small.recycle();
+                small = null;
+            }
         }
 
         /** Writes the file. Can be called once. */
@@ -108,8 +114,23 @@ public final class DocumentStore {
                     }
                 }
                 writeZip(file);
+                writeThumbnail(thumbnailOf(file));
             } finally {
                 release();
+            }
+        }
+
+        /** For the gallery only, so failing here does no harm. */
+        private void writeThumbnail(File file) {
+            try {
+                FileOutputStream out = new FileOutputStream(file);
+                try {
+                    small.compress(Bitmap.CompressFormat.JPEG, 90, out);
+                } finally {
+                    out.close();
+                }
+            } catch (IOException e) {
+                file.delete();
             }
         }
 
@@ -156,6 +177,29 @@ public final class DocumentStore {
         return new File(file.getPath() + ".bak");
     }
 
+    public static File thumbnailOf(File file) {
+        return new File(file.getPath().replaceAll("\\.sketch$", "") + ".jpg");
+    }
+
+    /** Deletes a drawing and all that belongs to it. */
+    static void delete(File file) throws IOException {
+        File[] all = {file, backupOf(file), thumbnailOf(file), new File(file.getPath() + ".tmp"),
+                new File(file.getPath() + ".damaged")};
+        for (File f : all) {
+            if (f.exists() && !f.delete()) {
+                throw new IOException("could not delete " + f.getName());
+            }
+        }
+    }
+
+    /** The backup goes first: until the last step the drawing is still found in the old place. */
+    static void move(File from, File to) throws IOException {
+        if (backupOf(from).exists() && !backupOf(from).renameTo(backupOf(to))
+                || from.exists() && !from.renameTo(to)) {
+            throw new IOException("could not move the drawing");
+        }
+    }
+
     public static boolean exists(File file) {
         return file.exists() || backupOf(file).exists();
     }
@@ -181,7 +225,8 @@ public final class DocumentStore {
             for (int i = 0; i < d.layers.size(); i++) {
                 Layer layer = d.layers.get(i);
                 layers.put(new JSONObject().put("name", layer.name).put("opacity", layer.opacity)
-                        .put("visible", layer.visible).put("file", "layers/" + i + ".png"));
+                        .put("visible", layer.visible)
+                        .put("locked", layer.locked).put("picture", layer.picture).put("file", "layers/" + i + ".png"));
             }
             return new JSONObject().put("format", FORMAT).put("width", d.width)
                     .put("height", d.height).put("paper", d.paper).put("active", d.active)
@@ -213,6 +258,8 @@ public final class DocumentStore {
                 layer.setSavedPng(layer.version(), png);
                 layer.opacity = (float) l.getDouble("opacity");
                 layer.visible = l.getBoolean("visible");
+                layer.locked = l.optBoolean("locked");
+                layer.picture = l.optBoolean("picture");
                 d.layers.add(layer);
             }
             if (d.layers.isEmpty()) {
