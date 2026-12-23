@@ -53,8 +53,17 @@ TAKING A FIGURE OUT OF THE PICTURE
    best. It guesses, so check the result. Undo brings the figure back.
 3. The figure is kept on the hidden layer "Cut-out". Your drawing is in front.
 
-For animation: draw a page, then open book > Duplicate page, change it a little,
-and so on. All pages > "Save all as pictures" numbers them 001, 002, 003.
+ANIMATION
+
+1. Draw the first page. Tap the open book and choose "Show the page before".
+2. Open book > New page (empty) or Duplicate page (the same drawing, to change
+   a little). The drawing of the page before shows faintly in blue. It is only
+   a guide: it is never saved or exported.
+3. Open book > Play the pages. Tap the picture to pause. Slower and Faster go
+   from 1 to 12 pages a second. "Hide picture" leaves out imported pictures.
+   "Draw on this page" opens the page you see.
+4. All pages > "Save all as pictures" numbers them 001, 002, 003 for an
+   animation program on the PC.
 * The arrow at the bottom of the toolbar hides it. The one at the left edge
   brings it back.
 * Your drawing saves itself. It is still there after closing the app.

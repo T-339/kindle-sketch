@@ -340,6 +340,68 @@ public class ScreensTest {
         assertTrue(sameDrawing(one, look(a, "g7")));
     }
 
+    @Test public void thePageBeforeAndPlaying() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "a0");
+        press(a, "Pages");
+        press(a, "Show the page before");
+        press(a, "Pages");
+        press(a, "Play the pages");
+        assertNull("nothing to play yet", Shadows.shadowOf(a).getNextStartedActivityForResult());
+        stroke(a, 300, 300, 700, 300);
+        press(a, "Pages");
+        press(a, "New page");
+        waitForStorage();
+        Bitmap ghost = look(a, "ghost");
+        int seen = ghost.getPixel(300, 300);
+        assertTrue(Integer.toHexString(seen), seen != Color.WHITE && Color.blue(seen) > Color.red(seen) + 30);
+        // Moving the page joins the layers into one picture, which must show it as well.
+        long t = clock += 1000;
+        a.dispatchTouchEvent(two(t, t, MotionEvent.ACTION_DOWN, 1, 600, 400, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 60, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 600, 400, 700, 400));
+        a.dispatchTouchEvent(two(t, t + 80, MotionEvent.ACTION_MOVE, 2, 600, 401, 700, 401));
+        assertTrue("still there while moving", look(a, "ghost-moving").getPixel(300, 301) != Color.WHITE);
+        a.dispatchTouchEvent(two(t, t + 90, MotionEvent.ACTION_UP, 1, 600, 401, 0, 0));
+        press(a, "Show whole page");
+        stroke(a, 300, 500, 700, 500);
+        press(a, "Pages");
+        look(a, "pages-panel2");
+        press(a, "Play the pages");
+        android.content.Intent i = Shadows.shadowOf(a).getNextStartedActivityForResult().intent;
+        ActivityController<PlayActivity> c = Robolectric.buildActivity(PlayActivity.class, i).setup();
+        PlayActivity p = c.get();
+        waitForStorage();
+        press(p, "Play or pause");                      // pause
+        for (int n = 0; n < 2 && find(p.getWindow().getDecorView(), "Page 1 of 2") == null; n++) {
+            press(p, "One page on");
+        }
+        Bitmap one = look(p, "play1");
+        assertTrue(one.getPixel(300, 300) != Color.WHITE);
+        assertEquals("no faint page in the film", Color.WHITE, one.getPixel(300, 500));
+        press(p, "One page back");                      // round to the last one
+        Bitmap two = look(p, "play2");
+        assertNotNull(find(p.getWindow().getDecorView(), "Page 2 of 2"));
+        assertEquals(Color.WHITE, two.getPixel(300, 300));
+        assertTrue(two.getPixel(300, 500) != Color.WHITE);
+        press(p, "Slower");
+        assertNotNull(find(p.getWindow().getDecorView(), "6 a second"));
+        // Play for one second at 6 a second: 6 steps lead back to the same page, 7 to the other.
+        press(p, "Play or pause");
+        ShadowLooper.idleMainLooper(1050, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertNotNull("6 steps", find(p.getWindow().getDecorView(), "Page 2 of 2"));
+        ShadowLooper.idleMainLooper(166, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertNotNull("7 steps", find(p.getWindow().getDecorView(), "Page 1 of 2"));
+        press(p, "Play or pause");
+        press(p, "Draw on this page");
+        assertTrue(p.isFinishing());
+        a.onActivityResult(1, Shadows.shadowOf(p).getResultCode(), Shadows.shadowOf(p).getResultIntent());
+        c.pause().stop().destroy();
+        waitForStorage();
+        Bitmap first = look(a, "a1");
+        assertTrue(first.getPixel(300, 300) != Color.WHITE);
+        assertEquals("nothing comes before page 1", Color.WHITE, first.getPixel(300, 500));
+    }
+
     /** Compares the page; the toolbar and its undo buttons may differ. */
     private static boolean sameDrawing(Bitmap a, Bitmap b) {
         return Bitmap.createBitmap(a, 100, 0, 1180, 800).sameAs(Bitmap.createBitmap(b, 100, 0, 1180, 800));

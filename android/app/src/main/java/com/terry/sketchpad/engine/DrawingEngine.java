@@ -2,6 +2,7 @@ package com.terry.sketchpad.engine;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
@@ -41,6 +42,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     private int columns;
     private Brush brush;                        // of the stroke in progress
     private boolean drawing;
+    private Bitmap ghost;                       // the page before, shown faintly; not part of the drawing
     private int changes;
 
     public DrawingEngine(Document document, BrushBox brushes) {
@@ -62,6 +64,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         this.document = document;
         history = new UndoHistory(undoBytes);
         drawing = false;
+        setGhost(null);
         if (sheet == null || sheet.getWidth() != document.width || sheet.getHeight() != document.height) {
             sheet = document.sheet();
             sheetCanvas = new Canvas(sheet);
@@ -202,8 +205,12 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     /** The layers without paper, so that something can be shown beneath them. */
     public void drawLayers(Canvas c, boolean smooth) {
         blend.setFilterBitmap(smooth);
+        int ghostAt = ghostPlace();
         for (int i = 0; i < document.layers.size(); i++) {
             Layer layer = document.layers.get(i);
+            if (i == ghostAt) {
+                drawGhost(c);
+            }
             if (!layer.visible) {
                 continue;
             }
@@ -215,7 +222,54 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
                 c.drawBitmap(layer.bitmap, 0, 0, blend);
             }
         }
+        if (ghostAt == document.layers.size()) {
+            drawGhost(c);
+        }
         blend.setFilterBitmap(false);
+    }
+
+    /** In front of imported pictures, which would hide it, and behind the drawing. */
+    private int ghostPlace() {
+        int at = 0;
+        for (int i = 0; i < document.layers.size(); i++) {
+            at = document.layers.get(i).picture ? i + 1 : at;
+        }
+        return at;
+    }
+
+    private void drawGhost(Canvas c) {
+        if (ghost != null) {
+            blend.setAlpha(255);
+            c.drawBitmap(ghost, 0, 0, blend);
+        }
+    }
+
+    /** Another page to show behind this one, made with ghostOf(); null for none. */
+    public void setGhost(Bitmap ghost) {
+        if (this.ghost != null && this.ghost != ghost) {
+            this.ghost.recycle();
+        }
+        this.ghost = ghost;
+    }
+
+    public boolean hasGhost() {
+        return ghost != null;
+    }
+
+    /** What was drawn on a page, faint and in blue, so that it is not taken for one's own lines. */
+    public static Bitmap ghostOf(Document d) {
+        Bitmap drawing = d.flatten(Document.Look.DRAWING_CLEAR);
+        Bitmap result = d.sheet();
+        Paint p = new Paint();
+        // From blue for black to white for white.
+        p.setColorFilter(new ColorMatrixColorFilter(new float[]{
+                0.27f, 0.53f, 0.06f, 0, 35,
+                0.19f, 0.37f, 0.04f, 0, 105,
+                0.05f, 0.09f, 0.01f, 0, 215,
+                0, 0, 0, 0.4f, 0}));
+        new Canvas(result).drawBitmap(drawing, 0, 0, p);
+        drawing.recycle();
+        return result;
     }
 
     private void drawActive(Canvas c, Layer layer, int alpha) {

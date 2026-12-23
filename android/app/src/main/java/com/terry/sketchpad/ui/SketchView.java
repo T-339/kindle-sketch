@@ -223,9 +223,12 @@ public final class SketchView extends View implements StrokePointer.Listener {
 
     /** Joining the layers once is far quicker than on every step of a zoom. */
     private void makeFlat() {
-        if (flat == null && cutting == null && engine.document().layers.size() > 1) {
+        if (flat == null && cutting == null
+                && (engine.document().layers.size() > 1 || engine.hasGhost())) {
             try {
-                flat = engine.document().flatten();
+                Bitmap b = engine.document().sheet();
+                engine.drawPage(new Canvas(b), false);
+                flat = b;
             } catch (OutOfMemoryError e) {
                 flat = null;        // slower, but it works
             }

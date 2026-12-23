@@ -159,6 +159,32 @@ public class PicturesTest {
         assertTrue(next.colorAt(200, 100) != Color.WHITE);
     }
 
+    @Test public void thePageBeforeIsSeenButNeverSaved() {
+        Document before = Document.blank();
+        before.activeLayer().bitmap.eraseColor(0);
+        new Canvas(before.activeLayer().bitmap).drawRect(100, 100, 300, 300, new Paint());
+        Layer photo = new Layer(plain(1280, 800, Color.GREEN), "Picture");
+        photo.picture = true;
+        before.layers.add(0, photo);
+        engine.setGhost(DrawingEngine.ghostOf(before));
+        stroke(150, 200, 250, 200);
+        Bitmap screen = d.sheet();
+        engine.drawPage(new Canvas(screen), false);
+        int ghost = screen.getPixel(150, 250);
+        assertTrue(Integer.toHexString(ghost), Color.blue(ghost) > 220 && Color.red(ghost) > 140
+                && Color.red(ghost) < 200);
+        assertEquals("its photo is left out", Color.WHITE, screen.getPixel(600, 600));
+        assertTrue("one's own line is in front", Color.blue(screen.getPixel(200, 200)) < 90);
+        assertEquals("not in the drawing", Color.WHITE, d.flatten().getPixel(150, 250));
+        assertEquals(Color.WHITE, d.colorAt(150, 250));
+        importBlue();
+        engine.drawPage(new Canvas(screen), false);
+        assertTrue("in front of an imported picture",
+                screen.getPixel(150, 250) != screen.getPixel(600, 600));
+        engine.setDocument(Document.blank());
+        assertFalse("gone with the page", engine.hasGhost());
+    }
+
     // ----- filling gaps -----
 
     private static boolean[] gap(int w, int h, int left, int top, int right, int bottom) {

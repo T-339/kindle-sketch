@@ -82,6 +82,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private View modeBar;                   // shown while placing a picture or cutting out
     private Bitmap importing;
     private int cutLayer;
+    private int ghostTicket;                // so that only the last request for a faint page counts
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -104,6 +105,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         setContentView(root);
         updateButtons();
         setToolbarShown(preferences().getBoolean("toolbar", true));
+        showPageBefore();
     }
 
     static Library library(Context c) {
@@ -172,6 +174,62 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         load();
         page.documentChanged();
         updateButtons();
+        showPageBefore();
+    }
+
+    /** Puts the page before faintly behind this one, or takes it away, as the user wishes. */
+    private void showPageBefore() {
+        final int ticket = ++ghostTicket;
+        engine.setGhost(null);
+        page.invalidate();
+        int at = book == null ? 0 : book.pages.indexOf(pageName);
+        if (at < 1 || !preferences().getBoolean("ghost", false)) {
+            return;
+        }
+        final File before = library.file(book, book.pages.get(at - 1));
+        Library.QUEUE.execute(new Runnable() {
+            @Override public void run() {
+                Bitmap b = null;
+                boolean memory = true;
+                try {
+                    if (DocumentStore.exists(before)) {
+                        Document d = DocumentStore.load(before);
+                        b = DrawingEngine.ghostOf(d);
+                        d.recycle();
+                    }
+                } catch (IOException e) {
+                    Log.e(TAG, "cannot show the page before", e);
+                } catch (OutOfMemoryError e) {
+                    Log.e(TAG, "no memory to show the page before", e);
+                    memory = false;
+                }
+                final Bitmap found = b;
+                final boolean enough = memory;
+                handler.post(new Runnable() {
+                    @Override public void run() {
+                        if (ticket == ghostTicket && !isFinishing()) {
+                            engine.setGhost(found);
+                            page.invalidate();
+                            if (!enough) {
+                                toast("There is not enough memory to show the page before.");
+                            }
+                        } else if (found != null) {
+                            found.recycle();
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    private void play() {
+        closePanel();
+        if (book.pages.size() < 2) {
+            toast("There is only one page. Add or duplicate a page first.");
+        } else if (saveNow()) {
+            startActivityForResult(new Intent(this, PlayActivity.class).putExtra(GalleryActivity.BOOK, book.id)
+                    .putExtra(GalleryActivity.PAGE, pageName), GALLERY);
+        }
     }
 
     private interface MakePage {
@@ -218,6 +276,23 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                     });
                 }
             });
+            final boolean ghost = preferences().getBoolean("ghost", false);
+            Panels.addAction(p, ghost ? "Hide the page before" : "Show the page before",
+                    ghost ? "It is shown faintly in blue" : "Faintly in blue, behind this one", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    preferences().edit().putBoolean("ghost", !ghost).apply();
+                    closePanel();
+                    showPageBefore();
+                    if (!ghost && book.pages.indexOf(pageName) == 0) {
+                        toast("This is the first page. You will see it behind page 2.");
+                    }
+                }
+            });
+            Panels.addAction(p, "Play the pages", "One after the other, like a film", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    play();
+                }
+            });
         }
         Panels.addAction(p, "All pages and sketchbooks", "Look, sort, rename, delete", new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -258,6 +333,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 }
                 if (found != null && name.equals(pageName) && bookId.equals(book.id)) {
                     book = found;                       // still here; perhaps renamed or moved
+                    showPageBefore();
                 } else {
                     Library.Book b = found != null ? found : library.current();
                     openPage(b.id, found != null ? name : b.open);

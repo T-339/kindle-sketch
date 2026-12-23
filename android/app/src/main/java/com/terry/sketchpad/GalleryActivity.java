@@ -180,6 +180,16 @@ public final class GalleryActivity extends Activity {
                 }
             });
         } else {
+            headerButton("Play", new Runnable() {
+                @Override public void run() {
+                    if (book.pages.size() < 2) {
+                        toast(GalleryActivity.this, "There is only one page to play.");
+                        return;
+                    }
+                    startActivityForResult(new Intent(GalleryActivity.this, PlayActivity.class)
+                            .putExtra(BOOK, book.id).putExtra(PAGE, book.pages.get(0)), 1);
+                }
+            });
             headerButton("Save all as pictures", new Runnable() {
                 @Override public void run() {
                     Ask.look(GalleryActivity.this, true, new Ask.OnLook() {
@@ -236,6 +246,12 @@ public final class GalleryActivity extends Activity {
     private void choose(String book, String page) {
         setResult(RESULT_OK, new Intent().putExtra(BOOK, book).putExtra(PAGE, page));
         finish();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (result == RESULT_OK && data != null) {          // a page chosen while playing
+            choose(data.getStringExtra(BOOK), data.getStringExtra(PAGE));
+        }
     }
 
     @Override public void onBackPressed() {

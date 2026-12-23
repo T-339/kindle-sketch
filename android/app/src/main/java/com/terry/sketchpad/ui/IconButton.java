@@ -12,7 +12,7 @@ import android.view.View;
 public final class IconButton extends View {
     public enum Icon {
         PEN, PENCIL, MARKER, SOFT, ERASER, SIZE, COLOR, LAYERS, UNDO, REDO, FIT, MENU, HIDE, SHOW,
-        EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW, BOOK, MORE, BACK
+        EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW, BOOK, MORE, BACK, PLAY, PAUSE
     }
 
     private Icon icon;
@@ -145,6 +145,17 @@ public final class IconButton extends View {
                 for (int i = 0; i < 3; i++) {
                     c.drawCircle(12, 5 + i * 7, 2, fill);
                 }
+                break;
+            case PLAY:
+                fill.setColor(line.getColor());
+                poly(7, 4, 20, 12, 7, 20);
+                path.close();
+                c.drawPath(path, fill);
+                break;
+            case PAUSE:
+                fill.setColor(line.getColor());
+                c.drawRect(6, 4, 10, 20, fill);
+                c.drawRect(14, 4, 18, 20, fill);
                 break;
             case BACK:
                 poly(11, 5, 4, 12, 11, 19);
