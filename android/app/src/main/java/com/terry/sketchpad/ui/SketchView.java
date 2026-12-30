@@ -22,6 +22,7 @@ import com.terry.sketchpad.engine.Layer;
 import com.terry.sketchpad.engine.Effects;
 import com.terry.sketchpad.input.Calibration;
 import com.terry.sketchpad.input.StrokePointer;
+import com.terry.sketchpad.input.TouchGuard;
 
 /**
  * The page. One finger draws; two fingers move and zoom.
@@ -31,6 +32,8 @@ import com.terry.sketchpad.input.StrokePointer;
  */
 public final class SketchView extends View implements StrokePointer.Listener {
     public interface Listener {
+        /** Whether another finger is pressing a button now, so that a touch on the page is not meant. */
+        boolean isUsingControls(long time);
         /** Returns true if this closed a panel; then a mere tap is not meant to draw. */
         boolean onTouchStarted();
         void onStrokeStarted();
@@ -81,6 +84,8 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private boolean turning;
     private boolean watching;               // only looking: touches move the page but do not draw
 
+    private final TouchGuard guard;
+    private boolean ignoring;               // this touch, until every finger is lifted
     private Layer cutting;                  // the layer a figure is being cut out of
     private Bitmap mask;                    // what has been outlined so far, ALPHA_8
     private boolean cutAdds, anyCut;
@@ -93,6 +98,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
     public SketchView(Context context, DrawingEngine engine, Listener listener) {
         super(context);
         this.engine = engine;
+        guard = new TouchGuard(Theme.dp(context, 100) / 100f);
         this.listener = listener;
     }
 
@@ -203,7 +209,14 @@ public final class SketchView extends View implements StrokePointer.Listener {
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) {
+            ignoring = listener.isUsingControls(e.getEventTime());
+        }
+        if (ignoring) {
+            return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
             Calibration.prepare(pointer, this);
+            guard.down(e.getEventTime(), e.getX(), e.getY(), getWidth(), getHeight());
             zooming = false;
             downX = e.getX();
             downY = e.getY();
@@ -211,10 +224,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
             closing = listener.onTouchStarted();
         } else if (action == MotionEvent.ACTION_POINTER_DOWN && !zooming && wantsZoom(e)) {
             zooming = true;
-            if (pointer.isDown()) {
-                redraw(engine.discard());       // before cancel(), which would keep it
-                pointer.cancel(e.getEventTime());
-            }
+            dropStroke();
         }
         if (zooming) {
             moveAndZoom(e, action);
@@ -222,9 +232,36 @@ public final class SketchView extends View implements StrokePointer.Listener {
                 dropFlat();
             }
         } else if (!watching) {
+            if (pointer.isDown() && action == MotionEvent.ACTION_MOVE) {
+                int i = e.findPointerIndex(pointer.id());
+                if (i >= 0) {
+                    guard.move(e.getEventTime(), e.getX(i), e.getY(i));
+                }
+            } else if (pointer.isDown() && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                    && e.getPointerId(e.getActionIndex()) == pointer.id()
+                    && guard.endsAsAccident(e.getEventTime(), e.getX(e.getActionIndex()), e.getY(e.getActionIndex()))) {
+                dropStroke();
+                ignoring = true;
+                return true;
+            }
             pointer.onTouchEvent(e);
         }
         return true;
+    }
+
+    private void dropStroke() {
+        if (pointer.isDown()) {
+            redraw(engine.discard());       // before cancel(), which would keep it
+            pointer.cancel(SystemClock.uptimeMillis());
+        }
+    }
+
+    /** A button is being pressed. A touch on the page that has not moved is then only a resting hand. */
+    public void onControlTouched() {
+        if (pointer.isDown() && guard.isDot()) {
+            dropStroke();
+            ignoring = true;
+        }
     }
 
     private boolean wantsZoom(MotionEvent e) {

@@ -1116,4 +1116,61 @@ public class ScreensTest {
         press(a, "Menu");
         press(a, "Collage: add a picture");
     }
+
+    @Test public void accidentalTouchesLeaveNoMark() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "g0");
+        stroke(a, 500, 400, 700, 400);
+        Bitmap before = look(a, "g1");
+        clock += 5000;
+        touch(a, MotionEvent.ACTION_DOWN, 3, 390);              // beside the toolbar
+        touch(a, MotionEvent.ACTION_UP, 3, 390);
+        touch(a, MotionEvent.ACTION_DOWN, 62, 300);
+        touch(a, MotionEvent.ACTION_UP, 62, 300);
+        touch(a, MotionEvent.ACTION_DOWN, 231, 25);             // the owner's swipe to leave
+        touch(a, MotionEvent.ACTION_MOVE, 250, 45);
+        touch(a, MotionEvent.ACTION_MOVE, 280, 77);
+        touch(a, MotionEvent.ACTION_UP, 262, 43);
+        touch(a, MotionEvent.ACTION_DOWN, 303, 86);
+        touch(a, MotionEvent.ACTION_UP, 303, 86);
+        clock += 5000;
+        // A hand lies on the page while a button is pressed, in either order.
+        long t = clock += 1000;
+        a.dispatchTouchEvent(two(t, t, MotionEvent.ACTION_DOWN, 1, 800, 600, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 400, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 800, 600, 30, 200));
+        a.dispatchTouchEvent(two(t, t + 460, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 800, 600, 30, 200));
+        a.dispatchTouchEvent(two(t, t + 500, MotionEvent.ACTION_MOVE, 1, 850, 640, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 600, MotionEvent.ACTION_UP, 1, 850, 640, 0, 0));
+        press(a, "Effects");                                    // closes what that opened, if it did
+        press(a, "Undo");
+        press(a, "Redo");
+        t = clock += 5000;
+        a.dispatchTouchEvent(two(t, t, MotionEvent.ACTION_DOWN, 1, 62, 300, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 50, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 62, 300, 800, 600));
+        a.dispatchTouchEvent(two(t, t + 90, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 62, 300, 800, 600));
+        a.dispatchTouchEvent(two(t, t + 99, MotionEvent.ACTION_UP, 1, 62, 300, 0, 0));
+        Bitmap after = look(a, "g2");
+        assertTrue(sameDrawing(before, after));
+
+        // A thumb that rests on the toolbar does not stop the other hand.
+        t = clock += 5000;
+        a.dispatchTouchEvent(two(t, t, MotionEvent.ACTION_DOWN, 1, 62, 300, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 1500, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 62, 300, 800, 600));
+        a.dispatchTouchEvent(two(t, t + 1600, MotionEvent.ACTION_MOVE, 2, 62, 300, 900, 600));
+        a.dispatchTouchEvent(two(t, t + 1700, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 62, 300, 900, 600));
+        a.dispatchTouchEvent(two(t, t + 1800, MotionEvent.ACTION_UP, 1, 62, 300, 0, 0));
+        clock += 2000;
+        assertTrue("drawn", look(a, "g3").getPixel(850, 600) != Color.WHITE);
+
+        press(a, "Hide toolbar");
+        look(a, "g4");
+        touch(a, MotionEvent.ACTION_DOWN, 40, 350);             // just misses the little tab
+        touch(a, MotionEvent.ACTION_UP, 40, 350);
+        ShadowLooper.idleMainLooper();
+        assertEquals(View.VISIBLE, ((View) find(a.getWindow().getDecorView(), "Undo").getParent()).getVisibility());
+        press(a, "Menu");
+        look(a, "menu-close");
+        press(a, "Close Sketchbook");
+        assertTrue(a.isFinishing());
+    }
 }

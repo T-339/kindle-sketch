@@ -43,6 +43,15 @@ IF LINES DO NOT START UNDER THE TIP OF THE STYLUS
 * Fingers use the same correction. To take it away again, open the same screen
   and press "Remove the calibration".
 
+TOUCHES THAT WERE NOT MEANT TO DRAW
+
+* To leave the app: Menu > Close Sketchbook. Your drawing is saved.
+* These no longer leave a mark: a tap in the gaps round the toolbar, a dot at the
+  very edge of the screen, a hand on the page while you press a button, and a
+  short quick swipe in from the top or bottom edge (Android's own buttons).
+* If a short, quick line from the top or bottom edge disappears, draw it a little
+  slower. Nothing is taken for an accident right after another line.
+
 LINES, SHAPES AND THE GRID
 
 * Tap the square and circle (below the eraser). Choose Line, Arrow, Rectangle,

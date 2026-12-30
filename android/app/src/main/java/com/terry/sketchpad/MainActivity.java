@@ -16,6 +16,7 @@ import android.os.Handler;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -62,6 +63,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends Activity implements SketchView.Listener {
     private static final String TAG = "Sketchbook";
     private static final long AUTOSAVE_AFTER_MS = 2500;
+    private static final long PRESS_MS = 700;
     private static final int BUTTONS = 14;
     private static final int GALLERY = 1, IMPORT = 2;
 
@@ -77,6 +79,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private FrameLayout root;
     private LinearLayout toolbar;
     private View showHandle;
+    private View besideTools, besideHandle; // the gaps round them, where a missed tap must not draw
+    private int controlFinger = -1;         // the pointer ID of the finger on a button
+    private long controlTouchedAt;
     private View panel;
     private Icon panelOwner;
     private BrushPanel brushPanel;
@@ -1107,6 +1112,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         closePanel();
         toolbar.setVisibility(View.GONE);
         showHandle.setVisibility(View.GONE);
+        besideTools.setVisibility(View.GONE);
+        besideHandle.setVisibility(View.GONE);
         modeBar = bar.view();
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.topMargin = Theme.dp(this, 8);
@@ -1162,13 +1169,22 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         add(Icon.HIDE, "Hide toolbar");
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.LEFT | Gravity.CENTER_VERTICAL);
         lp.leftMargin = Theme.dp(this, 6);
+        besideTools = new View(this);
+        besideTools.setClickable(true);
+        besideTools.setSoundEffectsEnabled(false);
+        root.addView(besideTools, new FrameLayout.LayoutParams(buttonSide() + Theme.dp(this, 14), -1, Gravity.LEFT));
         root.addView(toolbar, lp);
 
-        showHandle = new IconButton(this, Icon.SHOW, "Show toolbar", new View.OnClickListener() {
+        View.OnClickListener show = new View.OnClickListener() {
             @Override public void onClick(View v) {
                 setToolbarShown(true);
             }
-        });
+        };
+        besideHandle = new View(this);
+        besideHandle.setOnClickListener(show);
+        root.addView(besideHandle, new FrameLayout.LayoutParams(Theme.dp(this, 48), Theme.dp(this, 136),
+                Gravity.LEFT | Gravity.CENTER_VERTICAL));
+        showHandle = new IconButton(this, Icon.SHOW, "Show toolbar", show);
         showHandle.setBackground(Theme.rounded(this, 0x801B2129, 8));
         root.addView(showHandle, new FrameLayout.LayoutParams(Theme.dp(this, 32), Theme.dp(this, 80),
                 Gravity.LEFT | Gravity.CENTER_VERTICAL));
@@ -1180,12 +1196,16 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 press(icon);
             }
         });
+        int side = buttonSide();
+        toolbar.addView(b, new LinearLayout.LayoutParams(side, side));
+        return b;
+    }
+
+    private int buttonSide() {
         DisplayMetrics screen = new DisplayMetrics();       // all of it, since the system's bars are hidden
         getWindowManager().getDefaultDisplay().getRealMetrics(screen);
         int height = Math.min(screen.heightPixels, screen.widthPixels);
-        int side = Math.min(Theme.dp(this, 64), (height - Theme.dp(this, 16)) / BUTTONS);
-        toolbar.addView(b, new LinearLayout.LayoutParams(side, side));
-        return b;
+        return Math.min(Theme.dp(this, 64), (height - Theme.dp(this, 16)) / BUTTONS);
     }
 
     private void press(Icon icon) {
@@ -1414,6 +1434,12 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 startActivity(new Intent(MainActivity.this, TouchTestActivity.class));
             }
         });
+        Panels.addAction(menu, "Close Sketchbook", "Your drawing is saved", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closePanel();
+                finish();
+            }
+        });
         return Panels.scrolling(menu);
     }
 
@@ -1439,6 +1465,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         closePanel();
         toolbar.setVisibility(shown ? View.VISIBLE : View.GONE);
         showHandle.setVisibility(shown ? View.GONE : View.VISIBLE);
+        besideTools.setVisibility(shown ? View.VISIBLE : View.GONE);
+        besideHandle.setVisibility(shown ? View.GONE : View.VISIBLE);
         preferences().edit().putBoolean("toolbar", shown).apply();
     }
 
@@ -1456,6 +1484,38 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     }
 
     // ----- page events -----
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        int action = e.getActionMasked(), i = e.getActionIndex();
+        if (action == MotionEvent.ACTION_DOWN) {
+            controlFinger = -1;
+        }
+        if ((action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
+                && isControl(e.getX(i), e.getY(i))) {
+            controlFinger = e.getPointerId(i);
+            controlTouchedAt = e.getEventTime();
+            page.onControlTouched();
+        } else if (action == MotionEvent.ACTION_POINTER_UP && e.getPointerId(i) == controlFinger) {
+            controlFinger = -1;
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    private boolean isControl(float x, float y) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View v = root.getChildAt(i);
+            if (v != page && v.getVisibility() == View.VISIBLE
+                    && x >= v.getLeft() && x < v.getRight() && y >= v.getTop() && y < v.getBottom()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Only as long as a press takes: a thumb that rests on the toolbar must not stop the other hand. */
+    @Override public boolean isUsingControls(long time) {
+        return controlFinger >= 0 && time - controlTouchedAt < PRESS_MS;
+    }
 
     @Override public boolean onTouchStarted() {
         boolean open = panel != null;

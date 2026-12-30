@@ -31,6 +31,11 @@ public final class StrokePointer {
         return id != NONE;
     }
 
+    /** The pointer ID of the finger that draws, or a negative number. */
+    public int id() {
+        return id;
+    }
+
     public void setCorrection(Calibration c, float viewX, float viewY) {
         calibration = c;
         screenX = viewX;
