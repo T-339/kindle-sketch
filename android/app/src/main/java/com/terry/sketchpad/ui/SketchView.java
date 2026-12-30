@@ -15,6 +15,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.terry.sketchpad.engine.CutShape;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
 import com.terry.sketchpad.engine.Layer;
@@ -83,6 +84,8 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private Layer cutting;                  // the layer a figure is being cut out of
     private Bitmap mask;                    // what has been outlined so far, ALPHA_8
     private boolean cutAdds, anyCut;
+    private CutShape cutShape = CutShape.FREE;
+    private float middleX, middleY;         // of the shape being pulled up
     private final Path loop = new Path();
     private final RectF loopBounds = new RectF();
     private final Paint cutPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -347,6 +350,11 @@ public final class SketchView extends View implements StrokePointer.Listener {
         watching = on;
     }
 
+    public void setPlacement(Matrix m) {
+        place.set(m);
+        invalidate();
+    }
+
     /** Where the picture is on the page. */
     public Matrix placement() {
         return new Matrix(place);
@@ -488,6 +496,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
         mask = Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ALPHA_8);
         cutting = layer;
         cutAdds = true;
+        cutShape = CutShape.FREE;
         anyCut = false;
         invalidate();
     }
@@ -495,6 +504,11 @@ public final class SketchView extends View implements StrokePointer.Listener {
     /** Whether the next loops add to the figure or take away from it. */
     public void setCutAdds(boolean adds) {
         cutAdds = adds;
+    }
+
+    public void setCutShape(CutShape shape) {
+        endTouch();
+        cutShape = shape;
     }
 
     public void clearCut() {
@@ -543,6 +557,10 @@ public final class SketchView extends View implements StrokePointer.Listener {
         toPage(x, y);
         float px = point[0], py = point[1];
         int around = 2 + (int) Math.ceil(Theme.dp(getContext(), 4) / zoom);
+        if (cutShape != CutShape.FREE) {
+            pullShape(px, py, around, first);
+            return;
+        }
         if (first) {
             loop.rewind();
             loop.moveTo(px, py);
@@ -559,6 +577,21 @@ public final class SketchView extends View implements StrokePointer.Listener {
     }
 
     private float loopX, loopY;
+
+    private void pullShape(float px, float py, int around, boolean first) {
+        if (first) {
+            middleX = px;
+            middleY = py;
+            loopBounds.set(px, py, px, py);
+        }
+        mapped.set(loopBounds);                     // what showed until now
+        cutShape.outline(middleX, middleY, px, py, loop);
+        loop.computeBounds(loopBounds, true);
+        mapped.union(loopBounds);
+        mapped.roundOut(rect);
+        rect.inset(-around, -around);
+        repaint(rect);
+    }
 
     private void endLoop(boolean keep) {
         if (keep && Math.max(loopBounds.width(), loopBounds.height()) > 6) {     // not a mere tap
@@ -639,6 +672,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
 
     @Override public void onStrokeUp(long time, float x, float y, float pressure) {
         if (cutting != null) {
+            loopTo(x, y, false);
             endLoop(true);
             return;
         }

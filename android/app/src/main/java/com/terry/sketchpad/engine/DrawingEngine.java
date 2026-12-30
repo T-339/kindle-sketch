@@ -694,6 +694,34 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         return true;
     }
 
+    /**
+     * Cuts a layer with scissors, as one step for undo.
+     *
+     * @param inside true to keep only what the mask covers, false to make a hole there
+     */
+    public boolean cutLayer(int index, Bitmap mask, boolean inside) {
+        finishEarly();
+        Bitmap b = newSheet();
+        if (b == null) {
+            return false;
+        }
+        Layer from = document.layers.get(index);
+        Canvas c = new Canvas(b);
+        if (inside) {       // the mask first: drawn later, it would leave alone what is outside it
+            c.drawBitmap(mask, 0, 0, null);
+            Paint p = new Paint();
+            p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            c.drawBitmap(from.bitmap, 0, 0, p);
+        } else {
+            c.drawBitmap(from.bitmap, 0, 0, null);
+            c.drawBitmap(mask, 0, 0, eraseWith());
+        }
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.set(index, like(from, b, from.name));
+        change(after, document.active);
+        return true;
+    }
+
     private Paint eraseWith() {
         Paint p = new Paint();
         p.setXfermode(rubOut);

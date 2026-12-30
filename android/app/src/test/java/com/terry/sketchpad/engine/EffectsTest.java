@@ -207,4 +207,20 @@ public class EffectsTest {
         assertEquals(Color.RED, b.getPixel(700, 500));
         assertEquals(Color.RED, d.activeLayer().bitmap.getPixel(700, 500));
     }
+
+    @Test public void everyShapeHasItsMiddleInsideAndGrowsWithTheHand() {
+        for (CutShape s : CutShape.values()) {
+            if (s == CutShape.FREE) {
+                continue;
+            }
+            android.graphics.Path p = new android.graphics.Path();
+            s.outline(200, 150, 280, 90, p);            // 100 away
+            Bitmap b = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888);
+            new Canvas(b).drawPath(p, new Paint());
+            assertEquals(s + " middle", Color.BLACK, b.getPixel(200, 150));
+            Rect r = Effects.used(b);
+            assertTrue(s + " " + r, r.width() > 120 && r.width() < 215 && r.height() > 100 && r.height() < 210);
+            assertEquals(s + " is the same on both sides", 200, r.exactCenterX(), 1.5);
+        }
+    }
 }

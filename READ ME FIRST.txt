@@ -71,7 +71,7 @@ TRACING A PICTURE
 TAKING A FIGURE OUT OF THE PICTURE
 
 1. Menu > Cut out a figure. Draw a loop round it, a little outside its edge.
-   More loops add to it. Tap "Loops add" to change to taking away.
+   More loops add to it. Tap "Adds" to change to taking away.
 2. Press "Take it out". Choose "Fill it in from the surroundings" or "Leave a
    gap". Filling in can take half a minute or more. Grass, sky and walls work
    best. It guesses, so check the result. Undo brings the figure back.
@@ -85,8 +85,11 @@ MAKING A COLLAGE
 3. Every picture has its own layer. To change one later, tap it in Layers and
    press "Move, turn or resize". This works for drawings too. The arrows in
    Layers bring a picture forward or send it back.
-* Menu > Cut out a figure cuts around something. Delete what is left over in
-  Layers.
+* CUTTING SHAPES: while you place a picture, press "Cut a shape" and choose one
+  (circle, heart, star, or a free line round anything). Put the pen in the middle
+  of what you want, pull outwards, and press "Cut". Keep only the shape, or cut a
+  hole. Then put the piece in its place.
+* For a piece or drawing that is there already: tap it in Layers, then "Cut out".
 * When there is no room for more layers, use "Merge down" in Layers.
 
 EFFECTS

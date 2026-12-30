@@ -15,6 +15,8 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 
+import com.terry.sketchpad.engine.CutShape;
+
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -1040,5 +1042,78 @@ public class ScreensTest {
             v = (View) v.getParent();
         }
         return v;
+    }
+
+    @Test public void cuttingAShapeOutOfACollagePiece() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        View all = a.getWindow().getDecorView();
+        look(a, "h0");
+        choosePieceMode(a);
+        choosePhoto(a, 0xFFCC3322, 21);                 // shown 720 x 480 in the middle of the page
+        press(a, "Cut a shape");
+        pressInDialog(CutShape.STAR.ordinal());
+        look(a, "cutshape0");
+        assertNotNull(find(all, "Shape: Star"));
+        press(a, "Cut");
+        assertNotNull("nothing drawn yet", find(all, "Shape: Star"));
+        touch(a, MotionEvent.ACTION_DOWN, 640, 400);
+        touch(a, MotionEvent.ACTION_MOVE, 900, 700);    // changes its mind
+        touch(a, MotionEvent.ACTION_MOVE, 640, 200);
+        look(a, "cutshape1");
+        touch(a, MotionEvent.ACTION_UP, 640, 200);
+        look(a, "cutshape2");
+        press(a, "Cut");
+        pressInDialog(0);
+        look(a, "cutshape3");                           // to be put in place, at the size it had
+        press(a, "Use it");
+        Bitmap b = look(a, "cutshape4");
+        // It was cut at 1200 x 800, so 200 has become 120.
+        assertEquals(0xFFCC3322, b.getPixel(640, 400));
+        assertEquals(0xFFCC3322, b.getPixel(640, 290));
+        assertEquals("outside the star", Color.WHITE, b.getPixel(640, 270));
+        assertEquals("between two points", Color.WHITE, b.getPixel(700, 310));
+        press(a, "Undo");
+        press(a, "Undo");
+        press(a, "Undo");
+        assertEquals("all gone again", Color.WHITE, look(a, "h1").getPixel(640, 400));
+
+        choosePhoto(a, 0xFF2255CC, 22);                 // now a hole, and a change of shape
+        press(a, "Cut a shape");
+        pressInDialog(CutShape.HEART.ordinal());
+        press(a, "Shape: Heart");
+        pressInDialog(CutShape.CIRCLE.ordinal());
+        stroke(a, 640, 400, 740, 400);
+        press(a, "Cut");
+        pressInDialog(1);
+        press(a, "Use it");
+        b = look(a, "cutshape5");
+        assertEquals("the hole", Color.WHITE, b.getPixel(640, 400));
+        assertEquals(0xFF2255CC, b.getPixel(720, 400));
+
+        choosePhoto(a, 0xFF1E7B34, 23);                 // given up half way: nothing stays
+        press(a, "Cut a shape");
+        pressInDialog(CutShape.OVAL.ordinal());
+        a.onBackPressed();                              // out of cutting, back to placing it
+        assertNotNull(find(all, "Turn"));
+        assertEquals("whole again", 0xFF1E7B34, look(a, "cutshape6").getPixel(640, 400));
+        press(a, "Cancel");
+        assertTrue(sameDrawing(b, look(a, "cutshape7")));
+        press(a, "Layers");                             // a layer that is there already
+        press(a, "Cut out");
+        press(a, "Shape: Free line");
+        pressInDialog(CutShape.RECTANGLE.ordinal());
+        touch(a, MotionEvent.ACTION_DOWN, 440, 400);
+        touch(a, MotionEvent.ACTION_UP, 500, 500);
+        press(a, "Cut");
+        pressInDialog(0);
+        b = look(a, "cutshape8");
+        assertEquals(0xFF2255CC, b.getPixel(490, 490));
+        assertEquals(Color.WHITE, b.getPixel(720, 400));
+        assertNull("done", find(all, "Cut"));
+    }
+
+    private static void choosePieceMode(MainActivity a) {
+        press(a, "Menu");
+        press(a, "Collage: add a picture");
     }
 }

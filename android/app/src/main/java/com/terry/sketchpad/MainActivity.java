@@ -26,6 +26,7 @@ import android.widget.Toast;
 
 import com.terry.sketchpad.engine.Brush;
 import com.terry.sketchpad.engine.BrushBox;
+import com.terry.sketchpad.engine.CutShape;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
 import com.terry.sketchpad.engine.Effect;
@@ -95,6 +96,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private EffectWorker effectWorker;      // while an effect is being tried out
     private Bitmap effectShown;
     private int cutLayer;
+    private Runnable cancelMode;            // what "Cancel" and the back key do; null just to leave
+    private Matrix pieceHome;               // where the collage piece being cut belongs, or null
     private int ghostTicket;                // so that only the last request for a faint page counts
 
     @Override protected void onCreate(Bundle state) {
@@ -653,12 +656,22 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 page.mirrorPlaced();
             }
         });
-        bar.add("Cancel", false, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                endMode();
-            }
-        });
+        bar.add("Cancel", false, cancelButton);
         return bar;
+    }
+
+    private final View.OnClickListener cancelButton = new View.OnClickListener() {
+        @Override public void onClick(View v) {
+            cancelMode();
+        }
+    };
+
+    private void cancelMode() {
+        Runnable action = cancelMode;
+        endMode();
+        if (action != null) {
+            action.run();
+        }
     }
 
     /** A picture for a collage: at full strength, in front of everything, on a layer of its own. */
@@ -667,6 +680,15 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         importing = b;
         page.startPlacing(b, false);
         ModeBar bar = holdingBar();
+        bar.add("Cut a shape", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ask.choice(MainActivity.this, "Which shape?", CutShape.labels(), new Ask.OnChoice() {
+                    @Override public void onChoice(int which) {
+                        cutPiece(CutShape.values()[which]);
+                    }
+                });
+            }
+        });
         bar.add("Use it, add another", false, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (usePiece()) {
@@ -695,9 +717,47 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         return added;
     }
 
-    private void startMoving() {
+    /**
+     * Cuts the picture while it is as large as the page, so that it stays sharp.
+     * Afterwards it goes back to the size and place it had.
+     */
+    private void cutPiece(CutShape shape) {
+        if (importing == null) {
+            return;
+        }
+        Document d = engine.document();
+        float w = importing.getWidth(), h = importing.getHeight(), scale = Math.min(d.width / w, d.height / h);
+        Matrix large = new Matrix(), home = new Matrix();
+        large.setScale(scale, scale);
+        large.postTranslate((d.width - w * scale) / 2, (d.height - h * scale) / 2);
+        large.invert(home);
+        home.postConcat(page.placement());
+        if (!engine.addPiece(importing, large)) {
+            toast("There is no room for another layer. Merge or delete one first.");
+            return;
+        }
+        endMode();
+        onDrawingChanged();
+        startCutting(d.active, shape, home);
+    }
+
+    /** @param steps how many steps for undo the piece has taken so far */
+    private void placeCutPiece(int index, Matrix home, final int steps) {
+        startMoving(engine.document().layers.get(index), home, true);
+        cancelMode = new Runnable() {
+            @Override public void run() {
+                for (int i = 0; i < steps; i++) {
+                    engine.undo();
+                }
+                page.invalidate();
+                onDrawingChanged();
+            }
+        };
+    }
+
+    /** @param collage offers to go on with the next picture */
+    private void startMoving(final Layer layer, Matrix at, boolean collage) {
         closePanel();
-        final Layer layer = engine.document().activeLayer();
         if (layer.locked && !layer.picture) {
             onLayerClosed();
             return;
@@ -706,22 +766,38 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             toast("There is nothing on this layer yet.");
             return;
         }
+        page.setPlacement(at);
         ModeBar bar = holdingBar();
+        if (collage) {
+            bar.add("Use it, add another", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (useMoved(layer)) {
+                        choosePicture(true);
+                    }
+                }
+            });
+        }
         bar.add("Use it", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
-                Matrix place = page.placement();
-                endMode();
-                if (place.isIdentity()) {
-                    return;
-                }
-                if (engine.transformLayer(layer, place)) {
-                    onDrawingChanged();
-                } else {
-                    toast("There is not enough memory for that. Merge or delete a layer first.");
-                }
+                useMoved(layer);
             }
         });
         beginMode(bar);
+    }
+
+    private boolean useMoved(Layer layer) {
+        Matrix place = page.placement();
+        endMode();
+        if (place.isIdentity()) {
+            return true;
+        }
+        boolean done = engine.transformLayer(layer, place);
+        if (done) {
+            onDrawingChanged();
+        } else {
+            toast("There is not enough memory for that. Merge or delete a layer first.");
+        }
+        return done;
     }
 
     // ----- effects -----
@@ -819,10 +895,16 @@ public final class MainActivity extends Activity implements SketchView.Listener 
 
     // ----- cutting out -----
 
-    private void startCutting(int layer) {
+    private static String adviceFor(CutShape shape) {
+        return shape == CutShape.FREE ? "Draw a loop round the figure. More loops add to it. Two fingers zoom."
+                : "Put the pen in the middle and pull outwards. Two fingers zoom.";
+    }
+
+    /** @param home for a collage piece: where it goes afterwards. Otherwise null. */
+    private void startCutting(final int layer, final CutShape shape, final Matrix home) {
         closePanel();
-        if (engine.document().layers.size() >= engine.maxLayers()) {
-            toast("There is no room for another layer. Merge or delete one first.");
+        // Only something traced always ends up as two layers.
+        if (engine.document().layers.get(layer).picture && noRoom()) {
             return;
         }
         try {
@@ -832,15 +914,28 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             return;
         }
         cutLayer = layer;
-        ModeBar bar = new ModeBar(this, "Draw a loop round the figure. More loops add to it. Two fingers zoom.");
-        final TextView[] kind = new TextView[1];
-        kind[0] = bar.add("Loops add", false, new View.OnClickListener() {
+        page.setCutShape(shape);
+        final ModeBar bar = new ModeBar(this, adviceFor(shape));
+        final TextView[] kind = new TextView[2];
+        kind[1] = bar.add("Shape: " + shape.label, false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Ask.choice(MainActivity.this, "Which shape?", CutShape.labels(), new Ask.OnChoice() {
+                    @Override public void onChoice(int which) {
+                        CutShape chosen = CutShape.values()[which];
+                        page.setCutShape(chosen);
+                        bar.setAdvice(adviceFor(chosen));
+                        kind[1].setText("Shape: " + chosen.label);
+                    }
+                });
+            }
+        });
+        kind[0] = bar.add("Adds", false, new View.OnClickListener() {
             private boolean adds = true;
 
             @Override public void onClick(View v) {
                 adds = !adds;
                 page.setCutAdds(adds);
-                kind[0].setText(adds ? "Loops add" : "Loops remove");
+                kind[0].setText(adds ? "Adds" : "Takes away");
             }
         });
         bar.add("Clear", false, new View.OnClickListener() {
@@ -848,24 +943,28 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 page.clearCut();
             }
         });
-        bar.add("Cancel", false, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                endMode();
-            }
-        });
-        bar.add("Take it out", true, new View.OnClickListener() {
+        bar.add("Cancel", false, cancelButton);
+        bar.add(engine.document().layers.get(layer).picture ? "Take it out" : "Cut", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 askWhatStays();
             }
         });
         beginMode(bar);
+        pieceHome = home;
+        if (home != null) {
+            cancelMode = new Runnable() {
+                @Override public void run() {
+                    placeCutPiece(layer, home, 1);
+                }
+            };
+        }
     }
 
     private void askWhatStays() {
         if (!page.hasCut()) {
-            toast("First draw a loop round the figure.");
+            toast("First draw the shape to cut.");
         } else if (!engine.document().layers.get(cutLayer).picture) {
-            finishCut(null);        // a drawing has nothing around it to fill in from
+            askWhatToKeep();
         } else {
             Ask.choice(this, "What should be left behind it?", new String[]{
                     "Fill it in from the surroundings", "Leave a gap"}, new Ask.OnChoice() {
@@ -877,6 +976,46 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                     }
                 }
             });
+        }
+    }
+
+    private void askWhatToKeep() {
+        if (engine.document().layers.get(cutLayer).locked) {
+            if (!noRoom()) {
+                finishCut(null);        // leaves everything there, only on two layers
+            }
+            return;
+        }
+        String[] names = {"Keep only the shape", "Cut a hole, and keep the rest", "Keep both, on two layers"};
+        Ask.choice(this, "What should stay?", pieceHome == null ? names
+                : new String[]{names[0], names[1]}, new Ask.OnChoice() {
+            @Override public void onChoice(int which) {
+                if (which < 2) {
+                    cutWithScissors(which == 0);
+                } else if (!noRoom()) {
+                    finishCut(null);
+                }
+            }
+        });
+    }
+
+    private void cutWithScissors(boolean inside) {
+        int index = cutLayer;
+        Matrix home = pieceHome;
+        if (!engine.cutLayer(index, page.cutMask(), inside)) {
+            toast("There is not enough memory for that. Merge or delete a layer first.");
+            return;
+        }
+        if (Effects.used(engine.document().layers.get(index).bitmap).isEmpty()) {
+            engine.undo();
+            toast("Nothing would be left. Draw the shape on the picture.");
+            return;
+        }
+        endMode();
+        page.invalidate();
+        onDrawingChanged();
+        if (home != null) {
+            placeCutPiece(index, home, 2);
         }
     }
 
@@ -979,6 +1118,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         if (modeBar != null) {
             root.removeView(modeBar);
             modeBar = null;
+            cancelMode = null;
+            pieceHome = null;
             if (effectWorker != null) {
                 effectWorker.finish();
                 effectWorker = null;
@@ -1205,11 +1346,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             }
 
             @Override public void onCutOut() {
-                startCutting(engine.document().active);
+                startCutting(engine.document().active, CutShape.FREE, null);
             }
 
             @Override public void onMoveLayer() {
-                startMoving();
+                startMoving(engine.document().activeLayer(), new Matrix(), false);
             }
 
             @Override public void onMessage(String message) {
@@ -1236,7 +1377,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         });
         Panels.addAction(menu, "Cut out a figure", "Take it out of the imported picture", new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startCutting(engine.cutTarget());
+                startCutting(engine.cutTarget(), CutShape.FREE, null);
             }
         });
         Panels.addAction(menu, "Save picture", "All of it, or only your drawing", new View.OnClickListener() {
@@ -1494,7 +1635,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
 
     @Override public void onBackPressed() {
         if (modeBar != null) {
-            endMode();
+            cancelMode();
         } else if (panel != null) {
             closePanel();
         } else {

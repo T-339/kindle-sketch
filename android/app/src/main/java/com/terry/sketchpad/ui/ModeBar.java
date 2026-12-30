@@ -9,6 +9,7 @@ import android.widget.TextView;
 /** The strip at the top while something other than drawing is going on. */
 public final class ModeBar {
     private final LinearLayout bar;
+    private final TextView words;
 
     public ModeBar(Context c, String advice) {
         bar = new LinearLayout(c);
@@ -17,10 +18,14 @@ public final class ModeBar {
         bar.setPadding(Theme.dp(c, 16), pad, pad, pad);
         bar.setBackground(Theme.rounded(c, 0xF01B2129, 12));
         bar.setClickable(true);
-        TextView words = Theme.text(c, advice, 16, Theme.TEXT);
+        words = Theme.text(c, advice, 16, Theme.TEXT);
         words.setMaxWidth(Theme.dp(c, 300));
         words.setPadding(0, 0, Theme.dp(c, 8), 0);
         bar.addView(words);
+    }
+
+    public void setAdvice(String advice) {
+        words.setText(advice);
     }
 
     public TextView add(String name, boolean main, View.OnClickListener action) {
