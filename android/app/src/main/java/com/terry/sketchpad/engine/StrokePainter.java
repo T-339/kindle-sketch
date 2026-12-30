@@ -90,6 +90,10 @@ public final class StrokePainter {
 
     /** Everything the brush touches along the curve lies inside this. */
     public void bounds(float x0, float y0, float cx, float cy, float x1, float y1, Rect out) {
+        bounds(brush, x0, y0, cx, cy, x1, y1, out);
+    }
+
+    static void bounds(Brush brush, float x0, float y0, float cx, float cy, float x1, float y1, Rect out) {
         float m = brush.size() * 0.55f + 2;
         out.set((int) Math.floor(Math.min(x0, Math.min(cx, x1)) - m),
                 (int) Math.floor(Math.min(y0, Math.min(cy, y1)) - m),
@@ -121,6 +125,26 @@ public final class StrokePainter {
             px = x;
             py = y;
         }
+    }
+
+    /** Straight pieces through all points (x, y, x, y...), after begin() at the first one. */
+    public void outline(float[] p) {
+        if (brush.tool == Brush.Tool.PENCIL || isSoft() || brush.tool == Brush.Tool.MARKER) {
+            for (int i = 2; i < p.length; i += 2) {
+                if (brush.tool == Brush.Tool.MARKER) {
+                    sweep(p[i - 2], p[i - 1], p[i], p[i + 1]);
+                } else {
+                    walk(p[i - 2], p[i - 1], p[i], p[i + 1]);
+                }
+            }
+            return;
+        }
+        path.rewind();
+        path.moveTo(p[0], p[1]);
+        for (int i = 2; i < p.length; i += 2) {
+            path.lineTo(p[i], p[i + 1]);
+        }
+        canvas.drawPath(path, paint);
     }
 
     /** Sets down dabs at even distances, carrying the remainder to the next piece. */

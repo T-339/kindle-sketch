@@ -32,6 +32,19 @@ PART 2: DRAW ON THE TABLET ALONE
   sketchbooks" shows them all. The three dots under a page or a sketchbook
   rename, move, copy or delete it. Pages save themselves.
 
+LINES, SHAPES AND THE GRID
+
+* Tap the square and circle (below the eraser). Choose Line, Arrow, Rectangle,
+  Ellipse or Triangle, tap the page, and drag from one end or corner to the
+  other. It uses your brush, size, colour and opacity. Undo takes it back.
+* "Filled" fills it in. "Perfect shapes" makes circles, squares, and lines at
+  tidy angles.
+* "Show grid lines" puts a grid over the page, with squares of 10 to 160. It is
+  only a guide: it is never saved with the drawing or in the picture.
+* "Snap to the grid" makes lines and shapes begin and end where grid lines
+  cross. Switch it off to place them freely. Free drawing never snaps.
+* Tap the brush to draw freely again.
+
 TRACING A PICTURE
 
 1. Copy the picture to the tablet (USB cable, Download or Pictures folder).

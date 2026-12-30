@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -23,6 +24,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     private static final int TILE = UndoHistory.TILE;
 
     public final BrushBox brushes;
+    public final ShapeBox shapes = new ShapeBox();
     private final StrokeSmoother smoother = new StrokeSmoother(0.8f);
     private final StrokePainter painter = new StrokePainter();
     private final PorterDuffXfermode rubOut = new PorterDuffXfermode(PorterDuff.Mode.DST_OUT);
@@ -42,6 +44,10 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     private int columns;
     private Brush brush;                        // of the stroke in progress
     private boolean drawing;
+    private Shape shape;                        // being pulled up instead of a free stroke, or null
+    private final float[] from = new float[2], to = new float[2];
+    private final Rect shapeArea = new Rect();  // all that the shape covers now
+    private boolean shapeStale;                 // the sheet does not show its newest form yet
     private Bitmap ghost;                       // the page before, shown faintly; not part of the drawing
     private int changes;
 
@@ -105,6 +111,15 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         brush = brushes.current().copy();       // changing settings must not affect this stroke
         history.begin(layer);
         drawing = true;
+        shape = shapes.active() && !brushes.erasing() ? shapes.shape() : null;
+        if (shape != null) {
+            from[0] = x;
+            from[1] = y;
+            shapes.toGrid(from);
+            shapeArea.setEmpty();
+            pull(x, y);
+            return dirty;
+        }
         smoother.begin(x, y, brush.steadiness());
         painter.begin(sheetCanvas, brush, brushes.color(), x, y);
         painter.bounds(x, y, x, y, x, y, piece);
@@ -114,7 +129,9 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     public Rect move(float x, float y) {
         dirty.setEmpty();
-        if (drawing) {
+        if (drawing && shape != null) {
+            pull(x, y);
+        } else if (drawing) {
             smoother.add(x, y, this);
         }
         return dirty;
@@ -122,7 +139,18 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     public Rect finish(float x, float y) {
         dirty.setEmpty();
-        if (drawing) {
+        if (drawing && shape != null) {
+            pull(x, y);
+            if (Math.hypot(to[0] - from[0], to[1] - from[1]) < 2) {
+                return discard();       // a mere tap is not a shape
+            }
+            paintShape();
+            drawing = false;
+            rememberTouched();
+            putDownSheet(true);
+            history.commit();
+            changes++;
+        } else if (drawing) {
             smoother.end(x, y, this);
             if (!smoother.moved()) {
                 painter.tap(x, y);
@@ -137,7 +165,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     /** Ends the stroke where the last sample was, for when the touch is taken away. */
     public Rect finishEarly() {
-        return finish(smoother.lastX(), smoother.lastY());
+        return shape != null ? finish(to[0], to[1]) : finish(smoother.lastX(), smoother.lastY());
     }
 
     /** Takes back the unfinished stroke. */
@@ -151,6 +179,82 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         return dirty;
     }
 
+    // ----- shapes: painted afresh, from start to end, whenever the finger has moved -----
+
+    private void pull(float x, float y) {
+        to[0] = x;
+        to[1] = y;
+        shapes.toGrid(to);
+        if (shapes.regular) {
+            shape.straighten(from[0], from[1], to, shapes.snaps() ? 45 : 15);
+        }
+        dirty.union(shapeArea);
+        boundsOf(shape.outline(from[0], from[1], to[0], to[1], brush.size()), shapeArea);
+        dirty.union(shapeArea);
+        // Painting waits until it is shown: several positions can arrive before that.
+        shapeStale = true;
+    }
+
+    private void boundsOf(float[] p, Rect out) {
+        out.setEmpty();
+        for (int i = 0; i < p.length; i += 2) {
+            StrokePainter.bounds(brush, p[i], p[i + 1], p[i], p[i + 1], p[i], p[i + 1], piece);
+            out.union(piece);
+        }
+    }
+
+    private void paintShape() {
+        if (!shapeStale) {
+            return;
+        }
+        shapeStale = false;
+        for (int i = 0; i < touched.length; i++) {
+            if (touched[i]) {
+                touched[i] = false;
+                sheetCanvas.drawRect(square(i), wipe);
+            }
+        }
+        float[] p = shape.outline(from[0], from[1], to[0], to[1], brush.size());
+        if (shape.closed && shapes.filled) {
+            Path inside = new Path();
+            inside.moveTo(p[0], p[1]);
+            for (int i = 2; i < p.length; i += 2) {
+                inside.lineTo(p[i], p[i + 1]);
+            }
+            Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fill.setColor(brushes.color());
+            sheetCanvas.drawPath(inside, fill);
+            mark(shapeArea);
+        }
+        painter.begin(sheetCanvas, brush, brushes.color(), p[0], p[1]);
+        painter.outline(p);
+        for (int i = 2; i < p.length; i += 2) {         // in short pieces: a slanting line touches few squares
+            float dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
+            int n = 1 + (int) (Math.hypot(dx, dy) / (TILE / 2));
+            for (int k = 0; k < n; k++) {
+                float ax = p[i - 2] + dx * k / n, ay = p[i - 1] + dy * k / n;
+                float bx = p[i - 2] + dx * (k + 1) / n, by = p[i - 1] + dy * (k + 1) / n;
+                StrokePainter.bounds(brush, ax, ay, ax, ay, bx, by, piece);
+                mark(piece);
+            }
+        }
+    }
+
+    /** Only now is it known which squares the shape will change. */
+    private void rememberTouched() {
+        for (int i = 0; i < touched.length; i++) {
+            if (touched[i]) {
+                history.willChange(square(i));
+            }
+        }
+    }
+
+    private Rect square(int i) {
+        int left = i % columns * TILE, top = i / columns * TILE;
+        piece.set(left, top, Math.min(document.width, left + TILE), Math.min(document.height, top + TILE));
+        return piece;
+    }
+
     @Override public void curve(float x0, float y0, float cx, float cy, float x1, float y1) {
         painter.bounds(x0, y0, cx, cy, x1, y1, piece);
         painter.curve(x0, y0, cx, cy, x1, y1);
@@ -160,6 +264,10 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     private void touch(Rect area) {
         dirty.union(area);
         history.willChange(area);       // done along the way, so that lifting the finger is quick
+        mark(area);
+    }
+
+    private void mark(Rect area) {
         int right = Math.min(document.width, area.right), bottom = Math.min(document.height, area.bottom);
         for (int y = Math.max(0, area.top) / TILE; y * TILE < bottom; y++) {
             for (int x = Math.max(0, area.left) / TILE; x * TILE < right; x++) {
@@ -177,8 +285,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
                 continue;
             }
             touched[i] = false;
-            int left = i % columns * TILE, top = i / columns * TILE;
-            piece.set(left, top, Math.min(document.width, left + TILE), Math.min(document.height, top + TILE));
+            square(i);
             if (keep) {
                 target.drawBitmap(sheet, piece, piece, blend);
             }
@@ -274,6 +381,9 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     private void drawActive(Canvas c, Layer layer, int alpha) {
         // Layer and stroke must be joined before the layer's own opacity applies.
+        if (shape != null) {
+            paintShape();
+        }
         boolean apart = alpha < 255 || brush.tool == Brush.Tool.ERASER;
         int restore = c.save();
         c.clipRect(0, 0, document.width, document.height);
@@ -297,7 +407,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
      * solid lines: on a see-through one the overlap would show.
      */
     private boolean hasTail() {
-        return painter.isPlainLine() && brush.opacity() > 0.99f;
+        return shape == null && painter.isPlainLine() && brush.opacity() > 0.99f;
     }
 
     /** Area of that last bit; empty if there is none. */

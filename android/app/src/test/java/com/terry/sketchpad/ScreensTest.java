@@ -768,4 +768,49 @@ public class ScreensTest {
         stroke(x.get(), 100, 100, 300, 100);
         x.pause().stop().destroy();
     }
+
+    @Test public void shapesAndTheGrid() throws Exception {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        look(a, "s0");
+        press(a, "Shapes");
+        press(a, "Rectangle");
+        press(a, "Show grid lines, off");
+        look(a, "shapes-panel");
+        press(a, "Squares of 80");
+        press(a, "Shapes");
+        assertNull("the panel is closed", find(a.getWindow().getDecorView(), "Rectangle"));
+        stroke(a, 325, 235, 555, 475);
+        Bitmap b = look(a, "shapes-grid");
+        assertEquals("begins on the grid", 0xFF20242A, b.getPixel(321, 300));
+        assertTrue("the grid is seen", b.getPixel(800, 300) != Color.WHITE);
+        press(a, "Shapes");
+        press(a, "Ellipse");
+        press(a, "Filled, off");
+        press(a, "Perfect shapes, off");
+        press(a, "Shapes");
+        stroke(a, 720, 240, 1000, 480);
+        press(a, "Shapes");
+        press(a, "Arrow");
+        press(a, "Shapes");
+        stroke(a, 320, 640, 960, 640);
+        look(a, "shapes-all");
+        press(a, "Shapes");
+        press(a, "Show grid lines, on");
+        press(a, "Shapes");
+        b = look(a, "shapes-nogrid");
+        assertEquals("the grid was only a guide", Color.WHITE, b.getPixel(800, 100));
+        assertEquals("the circle is filled", 0xFF20242A, b.getPixel(840, 400));
+        press(a, "Brush");
+        assertNull("back to drawing, without a panel", find(a.getWindow().getDecorView(), "Presets"));
+        stroke(a, 600, 80, 1000, 80);
+        assertTrue("wavy again", look(a, "shapes-free").getPixel(700, 110) != Color.WHITE);
+        c.pause().stop().destroy();
+        waitForStorage();
+        MainActivity again = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(again, "s1");
+        press(again, "Shapes");
+        assertNotNull("settings are back", find(again.getWindow().getDecorView(), "Filled, on"));
+        assertNotNull(find(again.getWindow().getDecorView(), "Show grid lines, off"));
+    }
 }

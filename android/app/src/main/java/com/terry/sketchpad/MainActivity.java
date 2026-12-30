@@ -40,6 +40,7 @@ import com.terry.sketchpad.ui.IconButton.Icon;
 import com.terry.sketchpad.ui.LayerPanel;
 import com.terry.sketchpad.ui.ModeBar;
 import com.terry.sketchpad.ui.Panels;
+import com.terry.sketchpad.ui.ShapePanel;
 import com.terry.sketchpad.ui.SketchView;
 import com.terry.sketchpad.ui.Theme;
 
@@ -52,7 +53,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends Activity implements SketchView.Listener {
     private static final String TAG = "Sketchbook";
     private static final long AUTOSAVE_AFTER_MS = 2500;
-    private static final int BUTTONS = 11;
+    private static final int BUTTONS = 12;
     private static final int GALLERY = 1, IMPORT = 2;
 
     private final Handler handler = new Handler();
@@ -71,7 +72,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private Icon panelOwner;
     private BrushPanel brushPanel;
     private LayerPanel layerPanel;
-    private IconButton brush, eraser, size, color, undo, redo;
+    private IconButton brush, eraser, shapes, size, color, undo, redo;
     private boolean colorUsed;
     private Library library;
     private Library.Book book;
@@ -95,6 +96,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             Log.e(TAG, "cannot move the old drawing", e);
         }
         engine = new DrawingEngine(Document.blank(), restoreBrushes());
+        engine.shapes.restore(preferences().getString("shapes", "{}"));
         engine.close();
         load();
 
@@ -591,6 +593,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         toolbar.setClickable(true);
         brush = add(Icon.PEN, "Brush");
         eraser = add(Icon.ERASER, "Eraser");
+        shapes = add(Icon.SHAPES, "Shapes");
         size = add(Icon.SIZE, "Size");
         color = add(Icon.COLOR, "Colour");
         add(Icon.LAYERS, "Layers");
@@ -633,16 +636,31 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         closePanel();
         switch (icon) {
             case PEN:
-                if (!engine.brushes.erasing() && !wasOpen) {
+                if (!engine.brushes.erasing() && !engine.shapes.active() && !wasOpen) {
                     openPanel(icon, brushPanel());      // second press on the same tool
                 }
+                engine.shapes.setActive(false);
                 engine.brushes.choose(engine.brushes.paintTool());
                 break;
             case ERASER:
                 boolean already = engine.brushes.erasing();
                 engine.brushes.choose(Brush.Tool.ERASER);
+                engine.shapes.setActive(false);
                 if (already && !wasOpen) {
                     openPanel(icon, brushPanel());
+                }
+                break;
+            case SHAPES:
+                engine.brushes.choose(engine.brushes.paintTool());
+                engine.shapes.setActive(true);
+                if (!wasOpen) {
+                    openPanel(icon, new ShapePanel(this, engine.shapes, new ShapePanel.Listener() {
+                        @Override public void onShapesChanged() {
+                            page.invalidate();
+                            updateButtons();
+                            saveBrushes();
+                        }
+                    }).view());
                 }
                 break;
             case SIZE:
@@ -844,7 +862,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private void updateButtons() {
         BrushBox b = engine.brushes;
         brush.setIcon(iconFor(b.paintTool()));
-        brush.setChosen(!b.erasing());
+        brush.setChosen(!b.erasing() && !engine.shapes.active());
+        shapes.setChosen(engine.shapes.active());
+        shapes.setIcon(engine.shapes.active() ? ShapePanel.icon(engine.shapes.shape()) : Icon.SHAPES);
         eraser.setChosen(b.erasing());
         size.setDot(BrushPanel.toPosition(b.current().size()));
         color.setColor(b.color());
@@ -990,7 +1010,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     }
 
     private void saveBrushes() {
-        preferences().edit().putString("brushes", engine.brushes.save()).apply();
+        preferences().edit().putString("brushes", engine.brushes.save())
+                .putString("shapes", engine.shapes.save()).apply();
     }
 
     private static Icon iconFor(Brush.Tool tool) {

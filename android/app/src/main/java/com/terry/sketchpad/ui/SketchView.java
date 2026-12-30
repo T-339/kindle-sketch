@@ -54,6 +54,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private final Rect rect = new Rect();
     private final Rect tail = new Rect();
     private final Rect oldTail = new Rect();
+    private final Paint gridLine = new Paint();
 
     private float zoom = 1f, left, top;     // page position on the screen
     private boolean fitted;
@@ -132,6 +133,28 @@ public final class SketchView extends View implements StrokePointer.Listener {
             engine.drawPage(c, smooth);
         }
         c.restore();
+        if (engine.shapes.grid && cutting == null) {
+            drawGrid(c);
+        }
+    }
+
+    /** On the screen and not on the page, so that the lines stay thin however far one zooms in. */
+    private void drawGrid(Canvas c) {
+        Document d = engine.document();
+        int step = engine.shapes.gridSize();
+        while (step * zoom < 7) {
+            step *= 2;                  // closer together they would only be a grey haze
+        }
+        float right = left + d.width * zoom, bottom = top + d.height * zoom;
+        gridLine.setColor(0x703F86D6);
+        for (int x = step; x < d.width; x += step) {
+            float at = Math.round(left + x * zoom);
+            c.drawLine(at, top, at, bottom, gridLine);
+        }
+        for (int y = step; y < d.height; y += step) {
+            float at = Math.round(top + y * zoom);
+            c.drawLine(left, at, right, at, gridLine);
+        }
     }
 
     /** Repaints a part of the page, plus where the loose end of the line is and was. */

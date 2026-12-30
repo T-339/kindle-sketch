@@ -84,6 +84,30 @@ public final class Panels {
         return panel(c, title);
     }
 
+    /** A row that is switched on or off by tapping anywhere on it. */
+    static void addSwitch(LinearLayout parent, String title, String note, boolean on, int width,
+                          View.OnClickListener action) {
+        Context c = parent.getContext();
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Theme.dp(c, 6), Theme.dp(c, 5), Theme.dp(c, 6), Theme.dp(c, 5));
+        row.setMinimumHeight(Theme.dp(c, 54));
+        row.setBackground(Theme.pressable(c, Theme.PANEL, Theme.PRESSED));
+        LinearLayout words = column(c);
+        words.addView(Theme.text(c, title, 16, Theme.TEXT));
+        words.addView(Theme.text(c, note, 13, Theme.SOFT));
+        row.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView state = Theme.text(c, on ? "On" : "Off", 15, on ? Theme.TEXT : Theme.SOFT);
+        state.setGravity(Gravity.CENTER);
+        state.setBackground(Theme.rounded(c, on ? Theme.ACCENT : Theme.PRESSED, 8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Theme.dp(c, 52), Theme.dp(c, 32));
+        lp.leftMargin = Theme.dp(c, 10);
+        row.addView(state, lp);
+        row.setContentDescription(title + (on ? ", on" : ", off"));
+        row.setOnClickListener(action);
+        parent.addView(row, new LinearLayout.LayoutParams(Theme.dp(c, width), -2));
+    }
+
     public static void addAction(LinearLayout menu, String title, String note, View.OnClickListener action) {
         Context c = menu.getContext();
         LinearLayout row = column(c);

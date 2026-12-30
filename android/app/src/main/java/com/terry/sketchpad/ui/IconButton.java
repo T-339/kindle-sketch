@@ -12,7 +12,8 @@ import android.view.View;
 public final class IconButton extends View {
     public enum Icon {
         PEN, PENCIL, MARKER, SOFT, ERASER, SIZE, COLOR, LAYERS, UNDO, REDO, FIT, MENU, HIDE, SHOW,
-        EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW, BOOK, MORE, BACK, PLAY, PAUSE
+        EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW, BOOK, MORE, BACK, PLAY, PAUSE,
+        SHAPES, LINE, ARROW_LINE, RECTANGLE, ELLIPSE, TRIANGLE
     }
 
     private Icon icon;
@@ -210,6 +211,30 @@ public final class IconButton extends View {
                 seg(4, 6, 20, 6);
                 seg(4, 12, 20, 12);
                 seg(4, 18, 20, 18);
+                break;
+            case SHAPES:
+                poly(2.5f, 2.5f, 15, 2.5f, 15, 15, 2.5f, 15);
+                path.close();
+                path.addCircle(15.5f, 15.5f, 6, Path.Direction.CW);
+                break;
+            case LINE:
+                seg(3.5f, 20.5f, 20.5f, 3.5f);
+                break;
+            case ARROW_LINE:
+                seg(3.5f, 20.5f, 20.5f, 3.5f);
+                poly(12, 3.5f, 20.5f, 3.5f, 20.5f, 12);
+                break;
+            case RECTANGLE:
+                poly(2.5f, 5, 21.5f, 5, 21.5f, 19, 2.5f, 19);
+                path.close();
+                break;
+            case ELLIPSE:
+                box.set(2, 4.5f, 22, 19.5f);
+                path.addOval(box, Path.Direction.CW);
+                break;
+            case TRIANGLE:
+                poly(12, 3.5f, 21.5f, 20, 2.5f, 20);
+                path.close();
                 break;
             case HIDE:
                 poly(15, 5, 8, 12, 15, 19);
