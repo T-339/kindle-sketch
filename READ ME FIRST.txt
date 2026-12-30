@@ -32,6 +32,17 @@ PART 2: DRAW ON THE TABLET ALONE
   sketchbooks" shows them all. The three dots under a page or a sketchbook
   rename, move, copy or delete it. Pages save themselves.
 
+IF LINES DO NOT START UNDER THE TIP OF THE STYLUS
+
+1. Menu > Calibrate the stylus. Hold the stylus as you do when drawing.
+2. Put its tip on the middle of the red cross, hold it there for a moment, and
+   lift it. Nine crosses come one after the other. Keep your hand off the screen.
+3. Draw on the crosses to try it. If the dark line is right, press "Keep it".
+* It also works in Tablet mode. It does not change the buttons.
+* Turned the tablet the other way up? Calibrate once that way round as well.
+* Fingers use the same correction. To take it away again, open the same screen
+  and press "Remove the calibration".
+
 LINES, SHAPES AND THE GRID
 
 * Tap the square and circle (below the eraser). Choose Line, Arrow, Rectangle,
@@ -48,7 +59,7 @@ LINES, SHAPES AND THE GRID
 TRACING A PICTURE
 
 1. Copy the picture to the tablet (USB cable, Download or Pictures folder).
-2. Menu > Import picture, and tap it. Slide and pinch it into place, then
+2. Menu > Trace a picture, and choose it. Slide and pinch it into place, then
    press "Use it". It lies faintly behind your drawing and is locked, so you
    cannot draw on it by mistake.
 3. Draw over it. To make it fainter or stronger, open Layers, tap "Picture"
@@ -66,7 +77,38 @@ TAKING A FIGURE OUT OF THE PICTURE
    best. It guesses, so check the result. Undo brings the figure back.
 3. The figure is kept on the hidden layer "Cut-out". Your drawing is in front.
 
+MAKING A COLLAGE
+
+1. Menu > Collage: add a picture. One finger moves it, two fingers turn and
+   resize it. "Mirror" swaps left and right.
+2. Press "Use it, add another" for the next picture, or "Use it" when done.
+3. Every picture has its own layer. To change one later, tap it in Layers and
+   press "Move, turn or resize". This works for drawings too. The arrows in
+   Layers bring a picture forward or send it back.
+* Menu > Cut out a figure cuts around something. Delete what is left over in
+  Layers.
+* When there is no room for more layers, use "Merge down" in Layers.
+
+EFFECTS
+
+1. Tap the stars in the toolbar and choose an effect. It works on the green
+   layer in Layers.
+2. Slide to make it stronger or weaker, then press "Use it". Undo takes it back.
+* Outline in white, and then Shadow, makes a collage picture look like a sticker.
+* Pencil sketch turns a photo into lines. Glow and Outline use the brush colour.
+
 ANIMATION
+
+The quick way: tap the film strip in the toolbar. Every page is a frame.
+* "+ Copy" adds the same drawing to change a little, "+ Empty" an empty frame.
+  Tap a small picture to go to that frame.
+* "Faint" shows the frame before in blue, the one after in green, or both.
+* "Hold" keeps a frame longer. "Earlier" and "Later" move it.
+* The triangle plays the film. There you choose the speed, and whether it goes
+  round and round or back and forth.
+* "Save GIF" makes one moving picture in Pictures/Sketchbook, to send to anyone.
+
+The same with the page menu:
 
 1. Draw the first page. Tap the open book and choose "Show the page before".
 2. Open book > New page (empty) or Duplicate page (the same drawing, to change

@@ -11,7 +11,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,12 +34,20 @@ public final class Library {
         public final List<String> pages = new ArrayList<String>();
         /** The page last worked on. */
         public String open;
+        private final Map<String, Integer> holds = new HashMap<String, Integer>();
+
+        /** For how many frames of a film the page stays. */
+        public int hold(String page) {
+            Integer n = holds.get(page);
+            return n == null ? 1 : n;
+        }
 
         Book(String id) {
             this.id = id;
         }
     }
 
+    public static final int MAX_HOLD = 24;
     private static final String FIRST_NAME = "My sketchbook";
     private final File root;
 
@@ -109,6 +119,13 @@ public final class Library {
             JSONArray pages = json.getJSONArray("pages");
             for (int i = 0; i < pages.length(); i++) {
                 b.pages.add(pages.getString(i));
+            }
+            JSONObject holds = json.optJSONObject("holds");
+            for (String page : b.pages) {
+                int n = holds == null ? 1 : holds.optInt(page, 1);
+                if (n > 1) {
+                    b.holds.put(page, Math.min(MAX_HOLD, n));
+                }
             }
         } catch (JSONException e) {
             recover(b, folder);
@@ -212,6 +229,9 @@ public final class Library {
             }
         }
         b.pages.add(b.pages.indexOf(page) + 1, copy);
+        if (b.holds.containsKey(page)) {
+            b.holds.put(copy, b.holds.get(page));
+        }
         write(b);
         return copy;
     }
@@ -224,6 +244,7 @@ public final class Library {
             return;
         }
         b.pages.remove(at);
+        b.holds.remove(page);
         if (b.pages.isEmpty()) {
             b.pages.add(freePage(b));
         }
@@ -240,6 +261,17 @@ public final class Library {
         int at = b.pages.indexOf(page), to = at + by;
         if (at >= 0 && to >= 0 && to < b.pages.size()) {
             b.pages.add(to, b.pages.remove(at));
+            write(b);
+        }
+    }
+
+    public synchronized void setHold(String id, String page, int frames) throws IOException {
+        Book b = read(id);
+        if (b.pages.contains(page)) {
+            b.holds.remove(page);
+            if (frames > 1) {
+                b.holds.put(page, Math.min(MAX_HOLD, frames));
+            }
             write(b);
         }
     }
@@ -270,8 +302,12 @@ public final class Library {
 
     private void write(Book b) throws IOException {
         try {
-            put(new File(new File(root, b.id), "book.json"), new JSONObject().put("format", 1)
-                    .put("name", b.name).put("open", b.open).put("pages", new JSONArray(b.pages)).toString());
+            JSONObject json = new JSONObject().put("format", 1)
+                    .put("name", b.name).put("open", b.open).put("pages", new JSONArray(b.pages));
+            if (!b.holds.isEmpty()) {
+                json.put("holds", new JSONObject(b.holds));
+            }
+            put(new File(new File(root, b.id), "book.json"), json.toString());
         } catch (JSONException e) {
             throw new IOException("could not describe the sketchbook", e);
         }

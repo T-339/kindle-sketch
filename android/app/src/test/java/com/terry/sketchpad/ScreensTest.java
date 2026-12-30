@@ -1,6 +1,7 @@
 package com.terry.sketchpad;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -812,5 +813,232 @@ public class ScreensTest {
         press(again, "Shapes");
         assertNotNull("settings are back", find(again.getWindow().getDecorView(), "Filled, on"));
         assertNotNull(find(again.getWindow().getDecorView(), "Show grid lines, off"));
+    }
+
+    /** Touches as a screen that feels everything 12 too far right and 15 too high. */
+    private static void offTouch(Activity a, int action, float x, float y) {
+        touch(a, action, x + 12, y - 15);
+    }
+
+    @Test public void calibratingTheStylus() throws Exception {
+        CalibrationActivity c = Robolectric.buildActivity(CalibrationActivity.class).setup().get();
+        look(c, "calibrate0");
+        View all = c.getWindow().getDecorView();
+        offTouch(c, MotionEvent.ACTION_DOWN, 900, 300);         // nowhere near
+        offTouch(c, MotionEvent.ACTION_UP, 900, 300);
+        look(c, "calibrate1");
+        for (int i = 0; i < 9; i++) {
+            assertNull("not done yet", find(all, "Keep it"));
+            float x = Math.round(1280 * new float[]{0.12f, 0.5f, 0.88f}[i % 3]);
+            float y = Math.round(800 * new float[]{0.13f, 0.5f, 0.87f}[i / 3]);
+            int slip = i == 4 ? 45 : 0;                         // one bad touch, which has to be repeated
+            offTouch(c, MotionEvent.ACTION_DOWN, x + 7, y + 3);
+            for (int k = 0; k < 9; k++) {
+                offTouch(c, MotionEvent.ACTION_MOVE, x + slip, y);
+            }
+            offTouch(c, MotionEvent.ACTION_UP, x - 9, y - 8);
+        }
+        assertNull("the bad one is asked for again", find(all, "Keep it"));
+        look(c, "calibrate2");
+        offTouch(c, MotionEvent.ACTION_DOWN, 640, 400);
+        offTouch(c, MotionEvent.ACTION_UP, 640, 400);
+        for (int i = 0; i <= 20; i++) {
+            offTouch(c, i == 0 ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_MOVE, 100 + 54 * i, 400);
+        }
+        offTouch(c, MotionEvent.ACTION_UP, 1180, 400);
+        look(c, "calibrate3");
+        press(c, "Keep it");
+        assertTrue(c.isFinishing());
+
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "calibrated0");
+        press(a, "Shapes");
+        press(a, "Line");
+        press(a, "Shapes");
+        offTouch(a, MotionEvent.ACTION_DOWN, 300, 600);
+        offTouch(a, MotionEvent.ACTION_MOVE, 500, 600);
+        offTouch(a, MotionEvent.ACTION_UP, 700, 600);
+        Bitmap b = look(a, "calibrated1");
+        assertEquals(0xFF20242A, b.getPixel(301, 600));
+        assertEquals(0xFF20242A, b.getPixel(699, 600));
+        assertEquals("nothing where the screen felt it", Color.WHITE, b.getPixel(500, 585));
+
+        c = Robolectric.buildActivity(CalibrationActivity.class).setup().get();
+        press(c, "Remove the calibration");
+        touch(a, MotionEvent.ACTION_DOWN, 300, 200);
+        touch(a, MotionEvent.ACTION_UP, 700, 200);
+        assertEquals("as before", 0xFF20242A, look(a, "calibrated2").getPixel(500, 200));
+    }
+
+    private static void waitForEffect(Activity a, String gone) throws Exception {
+        for (int i = 0; i < 40 && find(a.getWindow().getDecorView(), gone) != null; i++) {
+            Thread.sleep(200);
+            ShadowLooper.idleMainLooper();
+        }
+    }
+
+    @Test public void effectsWithPreviewAndUndo() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "e0");
+        press(a, "Effects");
+        press(a, "Blur effect");
+        assertNull("nothing to blur yet", find(a.getWindow().getDecorView(), "Use it"));
+        press(a, "Size");
+        stroke(a, 300, 300, 1100, 300);
+        press(a, "Colour");
+        press(a, "Colour B3261E");
+        press(a, "Colour");
+        stroke(a, 300, 500, 1100, 500);
+        Bitmap before = look(a, "e1");
+        press(a, "Effects");
+        look(a, "effects-panel");
+        press(a, "Glow effect");
+        Thread.sleep(1200);
+        Bitmap shown = look(a, "effect-glow");
+        assertFalse(sameDrawing(before, shown));
+        int glow = shown.getPixel(300, 520);
+        assertTrue(Integer.toHexString(glow), Color.red(glow) > Color.blue(glow) + 10);
+        stroke(a, 300, 650, 1100, 650);                 // only looking now: must not draw
+        press(a, "Cancel");
+        assertTrue("cancelled", sameDrawing(before, look(a, "e2")));
+        press(a, "Effects");
+        press(a, "Mirror effect");
+        press(a, "Use it");                             // at once, before it is ready
+        waitForEffect(a, "Cancel");
+        Bitmap mirrored = look(a, "e3");
+        assertEquals(before.getPixel(300, 500), mirrored.getPixel(1279 - 300, 500));
+        press(a, "Undo");
+        assertTrue(sameDrawing(before, look(a, "e4")));
+    }
+
+    private static void choosePhoto(MainActivity a, int color, int n) throws Exception {
+        Bitmap photo = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888);
+        photo.eraseColor(color);
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        photo.compress(Bitmap.CompressFormat.PNG, 100, png);
+        android.net.Uri uri = android.net.Uri.parse("content://pictures/" + n);
+        Shadows.shadowOf(a.getContentResolver()).registerInputStream(uri,
+                new java.io.ByteArrayInputStream(png.toByteArray()));
+        a.onActivityResult(2, Activity.RESULT_OK, new android.content.Intent().setData(uri));
+        waitForStorage();
+    }
+
+    @Test public void aCollageOfTwoPictures() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "c0");
+        press(a, "Menu");
+        look(a, "menu-collage");
+        press(a, "Collage: add a picture");
+        choosePhoto(a, 0xFFCC3322, 11);
+        stroke(a, 640, 400, 440, 300);                  // slides it, does not draw
+        look(a, "collage1");
+        press(a, "Use it, add another");
+        choosePhoto(a, 0xFF2255CC, 12);
+        // Two fingers turn it by a quarter and a little more, which snaps to a quarter.
+        long t = clock += 1000;
+        a.dispatchTouchEvent(two(t, t, MotionEvent.ACTION_DOWN, 1, 540, 400, 0, 0));
+        a.dispatchTouchEvent(two(t, t + 10, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 2, 540, 400, 740, 400));
+        for (int i = 1; i <= 46; i++) {
+            double w = Math.toRadians(Math.min(98, 2 * i + 8));
+            float x = 100 * (float) Math.cos(w), y = 100 * (float) Math.sin(w);
+            a.dispatchTouchEvent(two(t, t + 10 + 5 * i, MotionEvent.ACTION_MOVE, 2, 640 - x, 400 - y, 640 + x, 400 + y));
+        }
+        look(a, "collage2");
+        a.dispatchTouchEvent(two(t, t + 300, MotionEvent.ACTION_POINTER_UP | 1 << 8, 2, 640, 300, 640, 500));
+        a.dispatchTouchEvent(two(t, t + 310, MotionEvent.ACTION_UP, 1, 640, 300, 0, 0));
+        press(a, "Use it");
+        Bitmap b = look(a, "collage3");
+        assertEquals("at full strength", 0xFFCC3322, b.getPixel(200, 300));
+        assertEquals("the second in front", 0xFF2255CC, b.getPixel(640, 400));
+        assertEquals("snapped upright", 0xFF2255CC, b.getPixel(860, 80));
+        assertEquals(0xFF2255CC, b.getPixel(420, 720));
+        press(a, "Layers");
+        look(a, "layers-collage");
+        assertNotNull(find(a.getWindow().getDecorView(), "Choose Piece 2"));
+        press(a, "Choose Piece 1");
+        press(a, "Move, turn or resize");
+        stroke(a, 300, 300, 900, 500);
+        look(a, "collage4");
+        press(a, "Use it");
+        Bitmap moved = look(a, "collage5");
+        assertEquals(Color.WHITE, moved.getPixel(150, 200));
+        assertEquals(0xFFCC3322, moved.getPixel(1200, 650));
+        assertEquals("still behind the other", 0xFF2255CC, moved.getPixel(640, 400));
+        press(a, "Undo");
+        assertTrue(sameDrawing(b, look(a, "collage6")));
+    }
+
+    @Test public void animatingWithTheStrip() throws Exception {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity a = c.get();
+        look(a, "f0");
+        press(a, "Animation");
+        look(a, "f1");
+        press(a, "Shapes");
+        press(a, "Line");
+        press(a, "Shapes");
+        touch(a, MotionEvent.ACTION_DOWN, 300, 200);
+        touch(a, MotionEvent.ACTION_UP, 700, 200);
+        press(a, "+ Empty");
+        touch(a, MotionEvent.ACTION_DOWN, 300, 300);
+        touch(a, MotionEvent.ACTION_UP, 700, 300);
+        press(a, "+ Copy");
+        touch(a, MotionEvent.ACTION_DOWN, 300, 400);
+        touch(a, MotionEvent.ACTION_UP, 700, 400);
+        View all = a.getWindow().getDecorView();
+        assertNotNull(find(all, "Frame 3 of 3"));
+        press(a, "Frame before");
+        press(a, "Faint: none");
+        press(a, "Faint: before");
+        waitForStorage();
+        Bitmap b = look(a, "film-both");
+        assertNotNull(find(all, "Faint: both sides"));
+        int before = b.getPixel(500, 200), after = b.getPixel(500, 400);
+        assertTrue("blue before", Color.blue(before) > Color.green(before) + 30);
+        assertTrue("green after", Color.green(after) > Color.blue(after) + 20 && after != Color.WHITE);
+        press(a, "Hold: 1");
+        pressInDialog(2);
+        assertNotNull(find(all, "Hold: 3"));
+        press(a, "Later");
+        assertNotNull("moved to the end", find(all, "Frame 3 of 3"));
+        press(a, "Earlier");
+        waitForStorage();
+        look(a, "film-strip");
+
+        org.robolectric.shadows.ShadowEnvironment.setExternalStorageState(android.os.Environment.MEDIA_MOUNTED);
+        press(a, "Save GIF");
+        pressInDialog(0);
+        waitForStorage();
+        File made = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                android.os.Environment.DIRECTORY_PICTURES), "Sketchbook/My sketchbook.gif");
+        assertTrue(made.length() > 1000);
+        if (System.getenv("SCREENSHOTS") != null) {
+            java.nio.file.Files.copy(made.toPath(), new File(System.getenv("SCREENSHOTS"), "film.gif").toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+
+        press(a, "Delete");
+        pressInDialog(android.app.AlertDialog.BUTTON_POSITIVE);
+        assertNotNull(find(all, "Frame 2 of 2"));
+        press(a, "Effects");                            // a mode hides the strip, and brings it back
+        press(a, "Negative effect");
+        assertEquals(View.GONE, stripOf(all).getVisibility());
+        press(a, "Cancel");
+        assertEquals(View.VISIBLE, stripOf(all).getVisibility());
+        c.pause().stop().destroy();
+        waitForStorage();
+        MainActivity again = Robolectric.buildActivity(MainActivity.class).setup().get();
+        assertNotNull("still animating", find(again.getWindow().getDecorView(), "Frame 2 of 2"));
+        press(again, "Close");
+        assertNull(find(again.getWindow().getDecorView(), "+ Copy"));
+    }
+
+    private static View stripOf(View all) {
+        View v = find(all, "+ Copy");
+        while (!(v.getParent() instanceof android.widget.FrameLayout)
+                || v.getParent() instanceof android.widget.HorizontalScrollView) {
+            v = (View) v.getParent();
+        }
+        return v;
     }
 }

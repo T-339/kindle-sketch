@@ -12,6 +12,7 @@ import android.util.SparseArray;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.terry.sketchpad.input.Calibration;
 import com.terry.sketchpad.input.InkTrail;
 import com.terry.sketchpad.input.Pinch;
 import com.terry.sketchpad.input.StrokePointer;
@@ -205,6 +206,9 @@ public final class TabletSurface extends View implements StrokePointer.Listener,
     // ----- the finger -----
 
     @Override public boolean onTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            Calibration.prepare(pointer, this);
+        }
         if (!pinch.onTouchEvent(e)) {
             pointer.onTouchEvent(e);
         }

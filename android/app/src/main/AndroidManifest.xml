@@ -39,6 +39,10 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:screenOrientation="sensorLandscape" />
         <activity
+            android:name=".CalibrationActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="sensorLandscape" />
+        <activity
             android:name=".TouchTestActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:screenOrientation="sensorLandscape" />

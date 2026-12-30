@@ -50,6 +50,10 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
     private boolean shapeStale;                 // the sheet does not show its newest form yet
     private Bitmap ghost;                       // the page before, shown faintly; not part of the drawing
     private int changes;
+    private Layer previewed;                    // shown differently for a while, but not changed
+    private Bitmap preview;
+    private final Matrix previewPlace = new Matrix();
+    private boolean previewFine;
 
     public DrawingEngine(Document document, BrushBox brushes) {
         this(document, brushes, Runtime.getRuntime().maxMemory());
@@ -71,6 +75,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         history = new UndoHistory(undoBytes);
         drawing = false;
         setGhost(null);
+        previewed = null;
         if (sheet == null || sheet.getWidth() != document.width || sheet.getHeight() != document.height) {
             sheet = document.sheet();
             sheetCanvas = new Canvas(sheet);
@@ -322,7 +327,17 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
                 continue;
             }
             int alpha = Math.round(layer.opacity * 255);
-            if (drawing && i == document.active) {
+            if (layer == previewed) {
+                blend.setAlpha(alpha);
+                blend.setFilterBitmap(previewFine);
+                blend.setAntiAlias(previewFine);
+                int all = c.save();
+                c.clipRect(0, 0, document.width, document.height);
+                c.drawBitmap(preview, previewPlace, blend);
+                c.restoreToCount(all);
+                blend.setAntiAlias(false);
+                blend.setFilterBitmap(smooth);
+            } else if (drawing && i == document.active) {
                 drawActive(c, layer, alpha);
             } else {
                 blend.setAlpha(alpha);
@@ -365,18 +380,27 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     /** What was drawn on a page, faint and in blue, so that it is not taken for one's own lines. */
     public static Bitmap ghostOf(Document d) {
-        Bitmap drawing = d.flatten(Document.Look.DRAWING_CLEAR);
         Bitmap result = d.sheet();
+        addGhost(result, d, false);
+        return result;
+    }
+
+    /** @param after in green, for a page that comes later */
+    public static void addGhost(Bitmap result, Document d, boolean after) {
+        Bitmap drawing = d.flatten(Document.Look.DRAWING_CLEAR);
         Paint p = new Paint();
-        // From blue for black to white for white.
-        p.setColorFilter(new ColorMatrixColorFilter(new float[]{
+        // From blue or green for black to white for white.
+        p.setColorFilter(new ColorMatrixColorFilter(after ? new float[]{
+                0.27f, 0.53f, 0.06f, 0, 35,
+                0.10f, 0.19f, 0.02f, 0, 175,
+                0.22f, 0.43f, 0.05f, 0, 75,
+                0, 0, 0, 0.4f, 0} : new float[]{
                 0.27f, 0.53f, 0.06f, 0, 35,
                 0.19f, 0.37f, 0.04f, 0, 105,
                 0.05f, 0.09f, 0.01f, 0, 215,
                 0, 0, 0, 0.4f, 0}));
         new Canvas(result).drawBitmap(drawing, 0, 0, p);
         drawing.recycle();
-        return result;
     }
 
     private void drawActive(Canvas c, Layer layer, int alpha) {
@@ -472,7 +496,86 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
         return true;
     }
 
+    // ----- showing a layer differently before it is changed -----
+
+    /**
+     * Shows another picture in place of a layer's own.
+     *
+     * @param b    null to show the layer itself again. Stays the caller's.
+     * @param fine smooth but slower
+     */
+    public void setPreview(Layer layer, Bitmap b, Matrix place, boolean fine) {
+        previewed = b == null ? null : layer;
+        preview = b;
+        previewPlace.set(place);
+        previewFine = fine;
+    }
+
+    /** Gives a layer new pixels, as a step that can be undone. Returns false if memory is short. */
+    public boolean replacePixels(Layer layer, Bitmap pixels) {
+        finishEarly();
+        history.begin(layer);
+        while (true) {
+            try {
+                history.willChange(new Rect(0, 0, document.width, document.height));
+                break;
+            } catch (OutOfMemoryError e) {
+                if (!history.dropOldest()) {
+                    history.abandon();
+                    return false;
+                }
+            }
+        }
+        Paint p = new Paint();
+        p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        new Canvas(layer.bitmap).drawBitmap(pixels, 0, 0, p);
+        history.commit();
+        changes++;
+        return true;
+    }
+
+    /** The layer an effect is meant for: the chosen one, or the picture if that one is still empty. */
+    public Layer effectTarget() {
+        Layer active = document.activeLayer();
+        return Effects.used(active.bitmap).isEmpty() ? document.layers.get(cutTarget()) : active;
+    }
+
+    /** Moves, turns or resizes what is on a layer, as one step for undo. */
+    public boolean transformLayer(Layer from, Matrix place) {
+        finishEarly();
+        Bitmap b = newSheet();
+        if (b == null) {
+            return false;
+        }
+        drawFinely(new Canvas(b), from.bitmap, place);
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.set(after.indexOf(from), like(from, b, from.name));
+        change(after, document.active);
+        return true;
+    }
+
     // ----- imported pictures -----
+
+    /** Puts a picture in front of everything, on a layer of its own, for a collage. */
+    public boolean addPiece(Bitmap picture, Matrix place) {
+        finishEarly();
+        Bitmap b = document.layers.size() < maxLayers() ? newSheet() : null;
+        if (b == null) {
+            return false;
+        }
+        drawFinely(new Canvas(b), picture, place);
+        int n = 1;
+        for (int i = 0; i < document.layers.size(); i++) {
+            if (document.layers.get(i).name.equals("Piece " + n)) {
+                n++;
+                i = -1;                 // from the start again, with the next number
+            }
+        }
+        List<Layer> after = new ArrayList<Layer>(document.layers);
+        after.add(new Layer(b, "Piece " + n));
+        change(after, after.size() - 1);
+        return true;
+    }
 
     public static final float FAINT = 0.35f;
 
@@ -517,7 +620,7 @@ public final class DrawingEngine implements StrokeSmoother.Sink {
 
     /** Halves a large picture first as often as needed; shrinking in one go would lose fine lines. */
     private static void drawFinely(Canvas c, Bitmap picture, Matrix place) {
-        Paint fine = new Paint(Paint.FILTER_BITMAP_FLAG);
+        Paint fine = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         Matrix m = new Matrix(place);
         Bitmap b = picture;
         while (m.mapRadius(1) <= 0.5f && Math.min(b.getWidth(), b.getHeight()) > 1) {

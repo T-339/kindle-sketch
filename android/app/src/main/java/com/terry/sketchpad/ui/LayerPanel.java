@@ -24,6 +24,7 @@ public final class LayerPanel {
         /** Save the chosen layer alone as a picture. */
         void onSaveLayer();
         void onCutOut();
+        void onMoveLayer();
         void onMessage(String message);
     }
 
@@ -135,6 +136,16 @@ public final class LayerPanel {
                         listener.onCutOut();
                     }
                 }});
+        TextView move = Theme.smallButton(context, "Move, turn or resize", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                listener.onMoveLayer();
+            }
+        });
+        move.setTextSize(14);
+        Theme.setUsable(move, active.visible);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Theme.dp(context, 5);
+        root.addView(move, lp);
     }
 
     private static int visible(Document d) {

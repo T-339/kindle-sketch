@@ -44,7 +44,7 @@ public final class PlayActivity extends Activity {
     private final Handler handler = new Handler();
     private final Runnable next = new Runnable() {
         @Override public void run() {
-            step(1);
+            advance();
             // Kept to the clock, so that the time spent drawing does not slow the film down.
             due = Math.max(SystemClock.uptimeMillis(), due + interval());
             handler.postAtTime(this, due);
@@ -56,6 +56,7 @@ public final class PlayActivity extends Activity {
     private Bitmap[] small, sharp;
     private int at;
     private int speed;
+    private boolean bounce, backwards;      // forwards and then backwards, or round and round
     private boolean playing;
     private long due;
     private int ready;
@@ -63,7 +64,7 @@ public final class PlayActivity extends Activity {
     private volatile Reader reader;
     private Film film;
     private IconButton play;
-    private TextView place, pace, state, pictureButton;
+    private TextView place, pace, state, pictureButton, bounceButton;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -83,6 +84,7 @@ public final class PlayActivity extends Activity {
         }
         at = Math.max(0, book.pages.indexOf(page));
         speed = Math.max(0, Math.min(SPEEDS.length - 1, preferences().getInt("speed", USUAL_SPEED)));
+        bounce = preferences().getBoolean("bounce", false);
         small = new Bitmap[book.pages.size()];
         sharp = new Bitmap[book.pages.size()];
 
@@ -153,6 +155,14 @@ public final class PlayActivity extends Activity {
                 setSpeed(speed + 1);
             }
         });
+        bounceButton = button(bar, bounce ? "Back and forth" : "Round and round", new Runnable() {
+            @Override public void run() {
+                bounce = !bounce;
+                backwards = false;
+                bounceButton.setText(bounce ? "Back and forth" : "Round and round");
+                preferences().edit().putBoolean("bounce", bounce).apply();
+            }
+        });
         pictureButton = button(bar, "Hide picture", new Runnable() {
             @Override public void run() {
                 withPictures = !withPictures;
@@ -201,8 +211,22 @@ public final class PlayActivity extends Activity {
 
     // ----- playing -----
 
+    /** Pages a second, as chosen here. */
+    static int perSecond(Context c) {
+        int n = c.getSharedPreferences("sketchbook", MODE_PRIVATE).getInt("speed", USUAL_SPEED);
+        return SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, n))];
+    }
+
+    /** How long the page shown now stays. */
     private long interval() {
-        return 1000 / SPEEDS[speed];
+        return 1000L * book.hold(book.pages.get(at)) / SPEEDS[speed];
+    }
+
+    private void advance() {
+        if (bounce) {
+            backwards = backwards ? at > 0 : at == book.pages.size() - 1;
+        }
+        step(bounce && backwards ? -1 : 1);
     }
 
     private void setSpeed(int to) {

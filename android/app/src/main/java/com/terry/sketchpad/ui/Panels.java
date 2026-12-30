@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -74,6 +75,13 @@ public final class Panels {
         });
         parent.addView(bar, new LinearLayout.LayoutParams(Theme.dp(c, width), Theme.dp(c, 44)));
         return bar;
+    }
+
+    /** Lets a long menu scroll on a screen that is not tall enough for it. */
+    public static View scrolling(View menu) {
+        ScrollView s = new ScrollView(menu.getContext());
+        s.addView(menu);
+        return s;
     }
 
     static String percent(float v) {

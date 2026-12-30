@@ -15,8 +15,8 @@ android {
         applicationId "com.terry.sketchpad.v2"
         minSdk 19
         targetSdk 22
-        versionCode 9
-        versionName "0.9"
+        versionCode 10
+        versionName "0.10"
     }
 
     signingConfigs {

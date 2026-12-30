@@ -9,9 +9,11 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
@@ -26,15 +28,21 @@ import com.terry.sketchpad.engine.Brush;
 import com.terry.sketchpad.engine.BrushBox;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
+import com.terry.sketchpad.engine.Effect;
+import com.terry.sketchpad.engine.EffectWorker;
+import com.terry.sketchpad.engine.Effects;
 import com.terry.sketchpad.engine.GapFiller;
 import com.terry.sketchpad.engine.Layer;
 import com.terry.sketchpad.storage.DocumentStore;
+import com.terry.sketchpad.storage.FilmSaver;
 import com.terry.sketchpad.storage.Library;
 import com.terry.sketchpad.storage.PictureExporter;
 import com.terry.sketchpad.storage.PictureImporter;
+import com.terry.sketchpad.ui.AnimationBar;
 import com.terry.sketchpad.ui.Ask;
 import com.terry.sketchpad.ui.BrushPanel;
 import com.terry.sketchpad.ui.ColorPanel;
+import com.terry.sketchpad.ui.EffectPanel;
 import com.terry.sketchpad.ui.IconButton;
 import com.terry.sketchpad.ui.IconButton.Icon;
 import com.terry.sketchpad.ui.LayerPanel;
@@ -53,7 +61,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MainActivity extends Activity implements SketchView.Listener {
     private static final String TAG = "Sketchbook";
     private static final long AUTOSAVE_AFTER_MS = 2500;
-    private static final int BUTTONS = 12;
+    private static final int BUTTONS = 14;
     private static final int GALLERY = 1, IMPORT = 2;
 
     private final Handler handler = new Handler();
@@ -73,6 +81,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private BrushPanel brushPanel;
     private LayerPanel layerPanel;
     private IconButton brush, eraser, shapes, size, color, undo, redo;
+    private IconButton film;
+    private AnimationBar animation;         // null while its strip is not shown
     private boolean colorUsed;
     private Library library;
     private Library.Book book;
@@ -82,6 +92,8 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private volatile boolean saveFailed;
     private View modeBar;                   // shown while placing a picture or cutting out
     private Bitmap importing;
+    private EffectWorker effectWorker;      // while an effect is being tried out
+    private Bitmap effectShown;
     private int cutLayer;
     private int ghostTicket;                // so that only the last request for a faint page counts
 
@@ -108,6 +120,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         updateButtons();
         setToolbarShown(preferences().getBoolean("toolbar", true));
         showPageBefore();
+        showAnimation(preferences().getBoolean("animation", false));
     }
 
     static Library library(Context c) {
@@ -184,20 +197,27 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         final int ticket = ++ghostTicket;
         engine.setGhost(null);
         page.invalidate();
-        int at = book == null ? 0 : book.pages.indexOf(pageName);
-        if (at < 1 || !preferences().getBoolean("ghost", false)) {
+        int at = book == null ? -1 : book.pages.indexOf(pageName);
+        final File before = at > 0 && preferences().getBoolean("ghost", false)
+                ? library.file(book, book.pages.get(at - 1)) : null;
+        final File after = at >= 0 && at < book.pages.size() - 1 && preferences().getBoolean("ghostAfter", false)
+                ? library.file(book, book.pages.get(at + 1)) : null;
+        updateAnimation();
+        if (before == null && after == null) {
             return;
         }
-        final File before = library.file(book, book.pages.get(at - 1));
         Library.QUEUE.execute(new Runnable() {
             @Override public void run() {
                 Bitmap b = null;
                 boolean memory = true;
                 try {
-                    if (DocumentStore.exists(before)) {
-                        Document d = DocumentStore.load(before);
-                        b = DrawingEngine.ghostOf(d);
-                        d.recycle();
+                    for (File f : new File[]{after, before}) {
+                        if (f != null && DocumentStore.exists(f)) {
+                            Document d = DocumentStore.load(f);
+                            b = b == null ? d.sheet() : b;
+                            DrawingEngine.addGhost(b, d, f == after);
+                            d.recycle();
+                        }
                     }
                 } catch (IOException e) {
                     Log.e(TAG, "cannot show the page before", e);
@@ -220,6 +240,190 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                         }
                     }
                 });
+            }
+        });
+    }
+
+    // ----- animating -----
+
+    private void showAnimation(boolean on) {
+        if (animation != null) {
+            root.removeView(animation.view());
+            animation = null;
+        }
+        if (on && book != null) {
+            animation = new AnimationBar(this, library, new AnimationBar.Listener() {
+                @Override public void onAction(AnimationBar.Action action) {
+                    animate(action);
+                }
+
+                @Override public void onFrame(int index) {
+                    openPage(book.id, book.pages.get(index));
+                }
+            });
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, Theme.dp(this, AnimationBar.HEIGHT),
+                    Gravity.BOTTOM);
+            lp.leftMargin = Theme.dp(this, 78);         // beside the toolbar
+            lp.rightMargin = Theme.dp(this, 6);
+            root.addView(animation.view(), lp);
+        }
+        preferences().edit().putBoolean("animation", on).apply();
+        film.setChosen(animation != null);
+        placePage();
+        updateAnimation();
+    }
+
+    /** The page makes room for the strip, so that nothing is hidden under it. */
+    private void placePage() {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) page.getLayoutParams();
+        boolean shown = animation != null && modeBar == null;
+        int margin = shown ? Theme.dp(this, AnimationBar.HEIGHT) : 0;
+        if (animation != null) {
+            animation.view().setVisibility(shown ? View.VISIBLE : View.GONE);
+        }
+        if (lp.bottomMargin != margin) {
+            lp.bottomMargin = margin;
+            page.setLayoutParams(lp);
+        }
+    }
+
+    private void updateAnimation() {
+        if (animation != null && book != null) {
+            boolean before = preferences().getBoolean("ghost", false);
+            boolean after = preferences().getBoolean("ghostAfter", false);
+            animation.show(book, Math.max(0, book.pages.indexOf(pageName)),
+                    before && after ? "both sides" : before ? "before" : after ? "after" : "none");
+        }
+    }
+
+    private void animate(AnimationBar.Action action) {
+        closePanel();
+        page.endTouch();
+        switch (action) {
+            case PLAY:
+                play();
+                break;
+            case COPY:
+                openNew(new MakePage() {
+                    @Override public String make() throws IOException {
+                        return library.duplicatePage(book.id, pageName);
+                    }
+                });
+                break;
+            case EMPTY:
+                openNew(new MakePage() {
+                    @Override public String make() throws IOException {
+                        return library.addPage(book.id, pageName);
+                    }
+                });
+                break;
+            case DELETE:
+                Ask.sure(this, "Delete frame " + (book.pages.indexOf(pageName) + 1) + "? This cannot be undone.",
+                        "Delete", new Runnable() {
+                    @Override public void run() {
+                        deleteFrame();
+                    }
+                });
+                break;
+            case EARLIER:
+                changeBook(new ChangeBook() {
+                    @Override public void change() throws IOException {
+                        library.movePage(book.id, pageName, -1);
+                    }
+                });
+                break;
+            case LATER:
+                changeBook(new ChangeBook() {
+                    @Override public void change() throws IOException {
+                        library.movePage(book.id, pageName, 1);
+                    }
+                });
+                break;
+            case HOLD:
+                askHold();
+                break;
+            case FAINT:
+                boolean before = preferences().getBoolean("ghost", false);
+                boolean after = preferences().getBoolean("ghostAfter", false);
+                // None, before, both, after, and round again.
+                preferences().edit().putBoolean("ghost", before ? !after : !after)
+                        .putBoolean("ghostAfter", before).apply();
+                showPageBefore();
+                break;
+            case SAVE:
+                askFilm();
+                break;
+            default:
+                showAnimation(false);
+                break;
+        }
+    }
+
+    private interface ChangeBook {
+        void change() throws IOException;
+    }
+
+    /** For changes to the order or timing of the pages, while the same one stays open. */
+    private void changeBook(ChangeBook change) {
+        try {
+            change.change();
+            for (Library.Book b : library.books()) {
+                book = b.id.equals(book.id) ? b : book;
+            }
+        } catch (IOException e) {
+            Log.e(TAG, "cannot change the sketchbook", e);
+            toast("That could not be saved: " + e.getMessage());
+        }
+        showPageBefore();
+    }
+
+    private void deleteFrame() {
+        if (!saveNow()) {
+            return;
+        }
+        final String gone = pageName;
+        try {
+            library.deletePage(book.id, gone);
+            openPage(book.id, library.current().open);
+        } catch (IOException e) {
+            Log.e(TAG, "cannot delete the page", e);
+            toast("The frame could not be deleted: " + e.getMessage());
+        }
+    }
+
+    private void askHold() {
+        final int[] frames = {1, 2, 3, 4, 6, 8, 12, 24};
+        String[] names = new String[frames.length];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = frames[i] == 1 ? "1: as long as the others" : frames[i] + " times as long";
+        }
+        Ask.choice(this, "How long should this frame stay?", names, new Ask.OnChoice() {
+            @Override public void onChoice(final int which) {
+                changeBook(new ChangeBook() {
+                    @Override public void change() throws IOException {
+                        library.setHold(book.id, pageName, frames[which]);
+                    }
+                });
+            }
+        });
+    }
+
+    private void askFilm() {
+        if (book.pages.size() < 2) {
+            toast("There is only one frame. Add another one first.");
+            return;
+        }
+        final int speed = PlayActivity.perSecond(this);
+        Ask.choice(this, "Save the film as a GIF, at " + speed + " frames a second", new String[]{
+                "Small, quick to send", "Large, as sharp as the page", "Small, without imported pictures",
+                "Large, without imported pictures"}, new Ask.OnChoice() {
+            @Override public void onChoice(int which) {
+                if (saveNow()) {
+                    toast("Saving " + book.pages.size() + " frames. This can take a while; you can go on drawing.");
+                    new FilmSaver(MainActivity.this, library, book, which < 2 ? Document.Look.AS_SHOWN
+                            : Document.Look.DRAWING, which % 2 == 1, speed,
+                            preferences().getBoolean("bounce", false)).start();
+                }
             }
         });
     }
@@ -351,7 +555,13 @@ public final class MainActivity extends Activity implements SketchView.Listener 
 
     // ----- tracing: importing a picture and cutting out of it -----
 
-    private void choosePicture() {
+    /** @param piece for a collage, otherwise to trace. Kept in the settings, because Android may
+     *               close this screen to make room for the app that shows the pictures. */
+    private void choosePicture(boolean piece) {
+        if (piece && noRoom()) {
+            return;
+        }
+        preferences().edit().putBoolean("importPiece", piece).apply();
         Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
         try {
             startActivityForResult(Intent.createChooser(i, "Choose a picture"), IMPORT);
@@ -379,7 +589,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                         if (found == null) {
                             toast(message);
                         } else if (!isFinishing()) {
-                            placePicture(found);
+                            if (preferences().getBoolean("importPiece", false)) {
+                                placePiece(found);
+                            } else {
+                                placePicture(found);
+                            }
                         }
                     }
                 });
@@ -390,7 +604,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
     private void placePicture(Bitmap b) {
         endMode();
         importing = b;
-        page.startPlacing(b);
+        page.startPlacing(b, true);
         ModeBar bar = new ModeBar(this, "Slide the picture into place. Pinch to change its size.");
         bar.add("Turn", false, new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -416,6 +630,194 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         });
         beginMode(bar);
     }
+
+    private boolean noRoom() {
+        if (engine.document().layers.size() < engine.maxLayers()) {
+            return false;
+        }
+        toast("There is no room for another layer. Merge or delete one first.");
+        return true;
+    }
+
+    private static final String HOLD_ADVICE = "One finger moves it. Two fingers turn and resize it.";
+
+    private ModeBar holdingBar() {
+        ModeBar bar = new ModeBar(this, HOLD_ADVICE);
+        bar.add("Turn", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                page.turnPlaced();
+            }
+        });
+        bar.add("Mirror", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                page.mirrorPlaced();
+            }
+        });
+        bar.add("Cancel", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                endMode();
+            }
+        });
+        return bar;
+    }
+
+    /** A picture for a collage: at full strength, in front of everything, on a layer of its own. */
+    private void placePiece(Bitmap b) {
+        endMode();
+        importing = b;
+        page.startPlacing(b, false);
+        ModeBar bar = holdingBar();
+        bar.add("Use it, add another", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (usePiece()) {
+                    choosePicture(true);
+                }
+            }
+        });
+        bar.add("Use it", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (usePiece()) {
+                    toast("It has its own layer. To change it later: Layers > Move, turn or resize.");
+                }
+            }
+        });
+        beginMode(bar);
+    }
+
+    private boolean usePiece() {
+        boolean added = engine.addPiece(importing, page.placement());
+        endMode();
+        if (added) {
+            onDrawingChanged();
+        } else {
+            toast("There is no room for another layer. Merge or delete one first.");
+        }
+        return added;
+    }
+
+    private void startMoving() {
+        closePanel();
+        final Layer layer = engine.document().activeLayer();
+        if (layer.locked && !layer.picture) {
+            onLayerClosed();
+            return;
+        }
+        if (!page.startMoving(layer)) {
+            toast("There is nothing on this layer yet.");
+            return;
+        }
+        ModeBar bar = holdingBar();
+        bar.add("Use it", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Matrix place = page.placement();
+                endMode();
+                if (place.isIdentity()) {
+                    return;
+                }
+                if (engine.transformLayer(layer, place)) {
+                    onDrawingChanged();
+                } else {
+                    toast("There is not enough memory for that. Merge or delete a layer first.");
+                }
+            }
+        });
+        beginMode(bar);
+    }
+
+    // ----- effects -----
+
+    private View effectPanel() {
+        final Layer layer = engine.effectTarget();
+        return Panels.scrolling(new EffectPanel(this, layer, engine.brushes.color(), new EffectPanel.Listener() {
+            @Override public void onEffect(Effect effect) {
+                startEffect(effect, layer);
+            }
+        }).view());
+    }
+
+    private void startEffect(final Effect effect, final Layer layer) {
+        closePanel();
+        if (!layer.visible || layer.locked && !layer.picture) {
+            toast("The layer \"" + layer.name + "\" is " + (layer.visible ? "locked" : "hidden")
+                    + ". Choose another one in Layers.");
+            return;
+        }
+        if (Effects.used(layer.bitmap).isEmpty()) {
+            toast("There is nothing on this layer yet. Draw something, or choose another one in Layers.");
+            return;
+        }
+        final boolean[] whole = {false}, use = {false};     // the finished one is there; waiting for it
+        final Matrix half = new Matrix();
+        half.setScale(2, 2);
+        final TextView[] ok = new TextView[1];
+        final EffectWorker worker = new EffectWorker(layer.bitmap, effect, engine.brushes.color(), handler,
+                new EffectWorker.Listener() {
+            @Override public void onEffect(Bitmap result, boolean full) {
+                if (effectShown != null) {
+                    effectShown.recycle();
+                }
+                effectShown = result;
+                whole[0] = full;
+                engine.setPreview(layer, result, full ? new Matrix() : half, !full);
+                page.invalidate();
+                if (full && use[0]) {
+                    useEffect(layer);
+                }
+            }
+
+            @Override public void onNoMemory() {
+                endMode();
+                toast("There is not enough memory for this effect. Merge or delete a layer first.");
+            }
+        });
+        ModeBar bar = new ModeBar(this, "On the layer \"" + layer.name + "\"."
+                + (effect.usesColor() ? " It takes the brush colour." : "")
+                + (effect.isBehind() ? " It shows around the edges." : ""));
+        if (effect.hasStrength()) {
+            bar.slider(effect.label, effect.start, new Panels.OnSlide() {
+                @Override public void onSlide(float position) {
+                    whole[0] = use[0] = false;
+                    ok[0].setText("Use it");
+                    worker.show(position);
+                }
+
+                @Override public String describe(float position) {
+                    return Math.round(position * 100) + "%";
+                }
+            });
+        }
+        bar.add("Cancel", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                endMode();
+            }
+        });
+        ok[0] = bar.add("Use it", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (whole[0]) {
+                    useEffect(layer);
+                } else {
+                    use[0] = true;
+                    ok[0].setText("One moment...");
+                }
+            }
+        });
+        beginMode(bar);
+        effectWorker = worker;
+        page.setWatching(true);
+        worker.start();
+        worker.show(Math.max(0, effect.start));
+    }
+
+    private void useEffect(Layer layer) {
+        boolean done = engine.replacePixels(layer, effectShown);
+        endMode();
+        onDrawingChanged();
+        if (!done) {
+            toast("There is not enough memory for this effect. Merge or delete a layer first.");
+        }
+    }
+
+    // ----- cutting out -----
 
     private void startCutting(int layer) {
         closePanel();
@@ -570,12 +972,23 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         lp.topMargin = Theme.dp(this, 8);
         root.addView(modeBar, lp);
+        placePage();
     }
 
     private void endMode() {
         if (modeBar != null) {
             root.removeView(modeBar);
             modeBar = null;
+            if (effectWorker != null) {
+                effectWorker.finish();
+                effectWorker = null;
+                engine.setPreview(null, null, new Matrix(), false);
+                page.setWatching(false);
+                if (effectShown != null) {
+                    effectShown.recycle();
+                    effectShown = null;
+                }
+            }
             page.stopPlacing();
             page.stopCutting();
             if (importing != null) {
@@ -583,6 +996,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 importing = null;
             }
             setToolbarShown(preferences().getBoolean("toolbar", true));
+            placePage();
         }
     }
 
@@ -594,6 +1008,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         brush = add(Icon.PEN, "Brush");
         eraser = add(Icon.ERASER, "Eraser");
         shapes = add(Icon.SHAPES, "Shapes");
+        add(Icon.EFFECTS, "Effects");
         size = add(Icon.SIZE, "Size");
         color = add(Icon.COLOR, "Colour");
         add(Icon.LAYERS, "Layers");
@@ -601,6 +1016,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         redo = add(Icon.REDO, "Redo");
         add(Icon.FIT, "Show whole page");
         add(Icon.BOOK, "Pages");
+        film = add(Icon.FILM, "Animation");
         add(Icon.MENU, "Menu");
         add(Icon.HIDE, "Hide toolbar");
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.LEFT | Gravity.CENTER_VERTICAL);
@@ -623,8 +1039,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 press(icon);
             }
         });
-        int height = Math.min(getResources().getDisplayMetrics().heightPixels,
-                getResources().getDisplayMetrics().widthPixels);
+        DisplayMetrics screen = new DisplayMetrics();       // all of it, since the system's bars are hidden
+        getWindowManager().getDefaultDisplay().getRealMetrics(screen);
+        int height = Math.min(screen.heightPixels, screen.widthPixels);
         int side = Math.min(Theme.dp(this, 64), (height - Theme.dp(this, 16)) / BUTTONS);
         toolbar.addView(b, new LinearLayout.LayoutParams(side, side));
         return b;
@@ -663,6 +1080,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                     }).view());
                 }
                 break;
+            case EFFECTS:
+                if (!wasOpen) {
+                    openPanel(icon, effectPanel());
+                }
+                break;
             case SIZE:
                 if (!wasOpen) {
                     openPanel(icon, brushPanel());
@@ -693,6 +1115,9 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 if (!wasOpen) {
                     openPanel(icon, pagesPanel());
                 }
+                break;
+            case FILM:
+                showAnimation(animation == null);
                 break;
             case MENU:
                 if (!wasOpen) {
@@ -783,6 +1208,10 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 startCutting(engine.document().active);
             }
 
+            @Override public void onMoveLayer() {
+                startMoving();
+            }
+
             @Override public void onMessage(String message) {
                 toast(message);
             }
@@ -792,10 +1221,17 @@ public final class MainActivity extends Activity implements SketchView.Listener 
 
     private View menuPanel() {
         LinearLayout menu = Panels.menu(this, "Sketchbook");
-        Panels.addAction(menu, "Import picture", "Faintly behind, to trace or draw over", new View.OnClickListener() {
+        Panels.addAction(menu, "Trace a picture", "Import one, faintly behind your drawing", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();
-                choosePicture();
+                choosePicture(false);
+            }
+        });
+        Panels.addAction(menu, "Collage: add a picture", "Move, turn and resize it. Add as many as you like",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closePanel();
+                choosePicture(true);
             }
         });
         Panels.addAction(menu, "Cut out a figure", "Take it out of the imported picture", new View.OnClickListener() {
@@ -825,13 +1261,19 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 startActivity(new Intent(MainActivity.this, TabletActivity.class));
             }
         });
+        Panels.addAction(menu, "Calibrate the stylus", "If lines do not start under its tip", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                closePanel();
+                startActivity(new Intent(MainActivity.this, CalibrationActivity.class));
+            }
+        });
         Panels.addAction(menu, "Touch test", "What this screen can sense", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();
                 startActivity(new Intent(MainActivity.this, TouchTestActivity.class));
             }
         });
-        return menu;
+        return Panels.scrolling(menu);
     }
 
     private void openPanel(Icon owner, View content) {
@@ -938,6 +1380,13 @@ public final class MainActivity extends Activity implements SketchView.Listener 
                 try {
                     copy.write(target);
                     saveFailed = false;
+                    handler.post(new Runnable() {
+                        @Override public void run() {
+                            if (animation != null) {
+                                animation.refresh();
+                            }
+                        }
+                    });
                 } catch (final IOException e) {
                     Log.e(TAG, "autosave failed", e);
                     saveFailed = true;
@@ -1027,6 +1476,11 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         page.endTouch();
         save();
         super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        endMode();                  // stops the thread that works on an effect
+        super.onDestroy();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

@@ -18,6 +18,8 @@ import android.view.View;
 import com.terry.sketchpad.engine.Document;
 import com.terry.sketchpad.engine.DrawingEngine;
 import com.terry.sketchpad.engine.Layer;
+import com.terry.sketchpad.engine.Effects;
+import com.terry.sketchpad.input.Calibration;
 import com.terry.sketchpad.input.StrokePointer;
 
 /**
@@ -71,6 +73,12 @@ public final class SketchView extends View implements StrokePointer.Listener {
     private Bitmap placed;                  // an imported picture being put into place
     private final Matrix place = new Matrix();
     private int placeFingers;
+    private boolean tracing;                // it goes faintly behind the drawing
+    private Layer moving;                   // the layer that is being moved, instead of an imported picture
+    private final RectF content = new RectF();      // the part of it that shows
+    private float lastAngle, twist;
+    private boolean turning;
+    private boolean watching;               // only looking: touches move the page but do not draw
 
     private Layer cutting;                  // the layer a figure is being cut out of
     private Bitmap mask;                    // what has been outlined so far, ALPHA_8
@@ -181,6 +189,9 @@ public final class SketchView extends View implements StrokePointer.Listener {
     @Override public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
         if (picking) {
+            if (action == MotionEvent.ACTION_DOWN) {
+                Calibration.prepare(pointer, this);
+            }
             pickAt(e, action);
             return true;
         }
@@ -189,6 +200,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN) {
+            Calibration.prepare(pointer, this);
             zooming = false;
             downX = e.getX();
             downY = e.getY();
@@ -206,7 +218,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 dropFlat();
             }
-        } else {
+        } else if (!watching) {
             pointer.onTouchEvent(e);
         }
         return true;
@@ -275,22 +287,64 @@ public final class SketchView extends View implements StrokePointer.Listener {
 
     // ----- putting an imported picture into place -----
 
-    public void startPlacing(Bitmap b) {
+    /** @param behind faintly behind the drawing, for tracing; otherwise in front of everything */
+    public void startPlacing(Bitmap b, boolean behind) {
         endTouch();
         placed = b;
+        tracing = behind;
+        content.set(0, 0, b.getWidth(), b.getHeight());
         Document d = engine.document();
-        float scale = Math.min(d.width / (float) b.getWidth(), d.height / (float) b.getHeight());
+        float scale = Math.min(d.width / (float) b.getWidth(), d.height / (float) b.getHeight())
+                * (behind ? 1 : 0.6f);
         place.setScale(scale, scale);
         place.postTranslate((d.width - b.getWidth() * scale) / 2, (d.height - b.getHeight() * scale) / 2);
         placeFingers = 0;
         fit();
     }
 
+    /** Takes hold of what is already on a layer. Returns false if there is nothing on it. */
+    public boolean startMoving(Layer layer) {
+        endTouch();
+        Rect used = Effects.used(layer.bitmap);
+        if (used.isEmpty()) {
+            return false;
+        }
+        placed = layer.bitmap;
+        moving = layer;
+        tracing = false;
+        content.set(used);
+        place.reset();
+        placeFingers = 0;
+        fit();
+        return true;
+    }
+
     /** A quarter turn to the right, still showing the whole picture. */
     public void turnPlaced() {
-        Document d = engine.document();
-        place.postRotate(90, d.width / 2f, d.height / 2f);
+        findMiddle();
+        place.postRotate(90, point[0], point[1]);
         invalidate();
+    }
+
+    public void mirrorPlaced() {
+        findMiddle();
+        place.postScale(-1, 1, point[0], point[1]);
+        invalidate();
+    }
+
+    private void findMiddle() {
+        Document d = engine.document();
+        point[0] = tracing ? d.width / 2f : content.centerX();
+        point[1] = tracing ? d.height / 2f : content.centerY();
+        if (!tracing) {
+            place.mapPoints(point);
+        }
+    }
+
+    /** Whether touches only move and zoom the page. */
+    public void setWatching(boolean on) {
+        endTouch();
+        watching = on;
     }
 
     /** Where the picture is on the page. */
@@ -299,12 +353,34 @@ public final class SketchView extends View implements StrokePointer.Listener {
     }
 
     public void stopPlacing() {
+        if (moving != null) {
+            engine.setPreview(null, null, place, false);
+        }
         placed = null;
+        moving = null;
         invalidate();
     }
 
     private void drawPlacing(Canvas c) {
         Document d = engine.document();
+        if (!tracing) {
+            boolean still = placeFingers == 0;
+            if (moving != null) {
+                engine.setPreview(moving, placed, place, still);
+            }
+            engine.drawPage(c, smooth);
+            if (moving == null) {
+                picture.setFilterBitmap(still);
+                picture.setAntiAlias(still);
+                c.save();
+                c.clipRect(0, 0, d.width, d.height);
+                c.drawBitmap(placed, place, picture);
+                c.restore();
+                picture.setAntiAlias(false);
+            }
+            drawFrame(c);
+            return;
+        }
         c.clipRect(0, 0, d.width, d.height);
         c.drawColor(d.paper);
         picture.setFilterBitmap(placeFingers == 0);     // quick while moving, fine when still
@@ -314,20 +390,73 @@ public final class SketchView extends View implements StrokePointer.Listener {
         engine.drawLayers(c, smooth);
     }
 
+    private void drawFrame(Canvas c) {
+        float[] p = {content.left, content.top, content.right, content.top,
+                content.right, content.bottom, content.left, content.bottom};
+        place.mapPoints(p);
+        Path frame = new Path();
+        frame.moveTo(p[0], p[1]);
+        frame.lineTo(p[2], p[3]);
+        frame.lineTo(p[4], p[5]);
+        frame.lineTo(p[6], p[7]);
+        frame.close();
+        cutPaint.setStyle(Paint.Style.STROKE);
+        for (int i = 0; i < 2; i++) {               // two colours, to be seen on anything
+            cutPaint.setStrokeWidth(Theme.dp(getContext(), i == 0 ? 4 : 2) / zoom);
+            cutPaint.setColor(i == 0 ? 0xA0FFFFFF : Theme.ACCENT);
+            c.drawPath(frame, cutPaint);
+        }
+    }
+
+    /** Fingers always tremble a little, so a piece only turns once they clearly mean it. */
+    private void twistPlaced(float angle, float px, float py) {
+        float by = angle - lastAngle;
+        by = by > 180 ? by - 360 : by < -180 ? by + 360 : by;
+        twist += by;
+        if (turning) {
+            place.postRotate(by, px, py);
+        } else if (Math.abs(twist) > 8) {
+            turning = true;
+        }
+    }
+
+    /** Nearly upright is meant to be upright. */
+    private void straightenPlaced() {
+        float[] v = new float[9];
+        place.getValues(v);
+        double angle = Math.toDegrees(Math.atan2(v[Matrix.MSKEW_Y], v[Matrix.MSCALE_X]));
+        double off = angle - 90 * Math.round(angle / 90);
+        if (turning && Math.abs(off) < 4) {
+            findMiddle();
+            place.postRotate((float) -off, point[0], point[1]);
+        }
+    }
+
     private void movePlaced(MotionEvent e, int action) {
         boolean over = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
         int fingers = over || action == MotionEvent.ACTION_POINTER_UP ? 0 : Math.min(2, e.getPointerCount());
-        float x = e.getX(0), y = e.getY(0), spread = 1;
+        float x = e.getX(0), y = e.getY(0), spread = 1, angle = 0;
         if (fingers == 2) {
             spread = Math.max(10f, (float) Math.hypot(e.getX(1) - x, e.getY(1) - y));
+            angle = (float) Math.toDegrees(Math.atan2(e.getY(1) - y, e.getX(1) - x));
             x = (x + e.getX(1)) / 2;
             y = (y + e.getY(1)) / 2;
+        }
+        if (fingers != placeFingers) {
+            if (placeFingers == 2 && !tracing) {
+                straightenPlaced();
+            }
+            turning = false;
+            twist = 0;
         }
         if (action == MotionEvent.ACTION_MOVE && fingers == placeFingers) {
             Matrix before = new Matrix(place);
             toPage(lastMidX, lastMidY);
             float px = point[0], py = point[1];
             place.postScale(spread / lastSpread, spread / lastSpread, px, py);
+            if (fingers == 2 && !tracing) {
+                twistPlaced(angle, px, py);
+            }
             place.postTranslate((x - lastMidX) / zoom, (y - lastMidY) / zoom);
             if (!placeIsUseful()) {
                 place.set(before);
@@ -335,6 +464,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
         }
         placeFingers = fingers;
         lastSpread = spread;
+        lastAngle = angle;
         lastMidX = x;
         lastMidY = y;
         invalidate();
@@ -343,10 +473,9 @@ public final class SketchView extends View implements StrokePointer.Listener {
     /** Neither lost beyond the edge of the page nor absurdly small or large. */
     private boolean placeIsUseful() {
         Document d = engine.document();
-        mapped.set(0, 0, placed.getWidth(), placed.getHeight());
-        place.mapRect(mapped);
+        place.mapRect(mapped, content);
         float side = Math.max(mapped.width(), mapped.height());
-        return side > 60 && side < 12 * d.width
+        return side > Math.min(60, Math.max(content.width(), content.height()) / 2) && side < 12 * d.width
                 && mapped.left < d.width - 40 && mapped.right > 40
                 && mapped.top < d.height - 40 && mapped.bottom > 40;
     }
@@ -452,7 +581,7 @@ public final class SketchView extends View implements StrokePointer.Listener {
     }
 
     private void pickAt(MotionEvent e, int action) {
-        toPage(e.getX(), e.getY());
+        toPage(pointer.correctX(e.getX(), e.getY()), pointer.correctY(e.getX(), e.getY()));
         int color = engine.document().colorAt((int) Math.floor(point[0]), (int) Math.floor(point[1]));
         if (action == MotionEvent.ACTION_CANCEL) {
             picking = false;

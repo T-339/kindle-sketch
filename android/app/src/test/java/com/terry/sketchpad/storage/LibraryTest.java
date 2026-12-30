@@ -161,4 +161,25 @@ public class LibraryTest {
             // Good.
         }
     }
+
+    @Test public void framesRememberHowLongTheyStay() throws IOException {
+        Library.Book b = library.current();
+        String one = b.open;
+        draw(b, one, Color.RED);
+        assertEquals(1, b.hold(one));
+        library.setHold(b.id, one, 4);
+        String copy = library.duplicatePage(b.id, one);
+        library.rename(b.id, "Film");
+        b = library.current();
+        assertEquals("kept through other changes", 4, b.hold(one));
+        assertEquals("a copy stays as long", 4, b.hold(copy));
+        library.setHold(b.id, copy, 1);
+        library.setHold(b.id, "page-unknown", 3);
+        library.deletePage(b.id, one);
+        b = library.current();
+        assertEquals(1, b.hold(copy));
+        assertEquals(1, b.hold(one));
+        library.setHold(b.id, copy, 9999);
+        assertEquals(Library.MAX_HOLD, library.current().hold(copy));
+    }
 }

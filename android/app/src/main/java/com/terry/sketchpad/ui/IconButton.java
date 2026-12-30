@@ -13,7 +13,7 @@ public final class IconButton extends View {
     public enum Icon {
         PEN, PENCIL, MARKER, SOFT, ERASER, SIZE, COLOR, LAYERS, UNDO, REDO, FIT, MENU, HIDE, SHOW,
         EYE, EYE_OFF, UP, DOWN, ARROW, PAGE, WINDOW, BOOK, MORE, BACK, PLAY, PAUSE,
-        SHAPES, LINE, ARROW_LINE, RECTANGLE, ELLIPSE, TRIANGLE
+        SHAPES, LINE, ARROW_LINE, RECTANGLE, ELLIPSE, TRIANGLE, EFFECTS, FILM
     }
 
     private Icon icon;
@@ -217,6 +217,20 @@ public final class IconButton extends View {
                 path.close();
                 path.addCircle(15.5f, 15.5f, 6, Path.Direction.CW);
                 break;
+            case EFFECTS:
+                star(9.5f, 13.5f, 8);
+                star(19, 5, 4);
+                break;
+            case FILM:
+                poly(2.5f, 4, 21.5f, 4, 21.5f, 20, 2.5f, 20);
+                path.close();
+                seg(2.5f, 8, 21.5f, 8);
+                seg(2.5f, 16, 21.5f, 16);
+                for (int i = 0; i < 3; i++) {
+                    seg(7 + 5 * i, 4, 7 + 5 * i, 8);
+                    seg(7 + 5 * i, 16, 7 + 5 * i, 20);
+                }
+                break;
             case LINE:
                 seg(3.5f, 20.5f, 20.5f, 3.5f);
                 break;
@@ -251,6 +265,14 @@ public final class IconButton extends View {
         for (int i = 2; i < p.length; i += 2) {
             path.lineTo(p[i], p[i + 1]);
         }
+    }
+
+    private void star(float x, float y, float r) {
+        path.moveTo(x, y - r);
+        path.quadTo(x, y, x + r, y);
+        path.quadTo(x, y, x, y + r);
+        path.quadTo(x, y, x - r, y);
+        path.quadTo(x, y, x, y - r);
     }
 
     private void seg(float x0, float y0, float x1, float y1) {

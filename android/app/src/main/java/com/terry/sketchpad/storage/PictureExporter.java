@@ -31,13 +31,29 @@ public final class PictureExporter {
 
     /** A new folder in Pictures/Sketchbook for the pages of one sketchbook. */
     public static File newFolder(String name) throws IOException {
-        String safe = name.replaceAll("[^\\p{L}\\p{N} _-]", "_").trim();
+        return folder(newFile(name, ""));
+    }
+
+    /** A name not used yet, in Pictures/Sketchbook. Does not create the file. */
+    public static File newFile(String name, String ending) throws IOException {
+        String safe = safe(name);
         File folder = folder(null);
-        File result = new File(folder, safe.isEmpty() ? "Pages" : safe);
+        File result = new File(folder, safe + ending);
         for (int n = 2; result.exists(); n++) {
-            result = new File(folder, (safe.isEmpty() ? "Pages" : safe) + " (" + n + ")");
+            result = new File(folder, safe + " (" + n + ")" + ending);
         }
-        return folder(result);
+        return result;
+    }
+
+    private static String safe(String name) {
+        String s = name.replaceAll("[^\\p{L}\\p{N} _-]", "_").trim();
+        return s.isEmpty() ? "Pages" : s;
+    }
+
+    /** Lets the Gallery know about a new file. */
+    static void announce(Context context, File file, String type) {
+        MediaScannerConnection.scanFile(context.getApplicationContext(),
+                new String[]{file.getPath()}, new String[]{type}, null);
     }
 
     private static File folder(File inside) throws IOException {
@@ -69,7 +85,6 @@ public final class PictureExporter {
         if (!done) {
             throw new IOException("the picture could not be written");
         }
-        MediaScannerConnection.scanFile(context.getApplicationContext(),
-                new String[]{file.getPath()}, new String[]{"image/png"}, null);
+        announce(context, file, "image/png");
     }
 }

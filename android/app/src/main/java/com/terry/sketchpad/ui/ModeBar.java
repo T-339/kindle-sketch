@@ -36,6 +36,16 @@ public final class ModeBar {
         return b;
     }
 
+    /** A slider between the words and the buttons. */
+    public void slider(String name, float position, Panels.OnSlide action) {
+        Context c = bar.getContext();
+        LinearLayout column = Panels.column(c);
+        Panels.slider(column, name, position, 280, action);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.leftMargin = Theme.dp(c, 8);
+        bar.addView(column, lp);
+    }
+
     public View view() {
         return bar;
     }
