@@ -28,6 +28,7 @@ PART 2: DRAW ON THE TABLET ALONE
   the eye hides or shows a layer. Deleting or merging can be undone.
 * Tap the page to close a panel. That tap does not draw.
 * Menu (three lines) > Save picture puts a PNG in Pictures/Sketchbook.
+* Menu > New picture starts an empty page. The picture you had is kept.
 * The open book is for PAGES: turn, add or copy a page. "All pages and
   sketchbooks" shows them all. The three dots under a page or a sketchbook
   rename, move, copy or delete it. Pages save themselves.

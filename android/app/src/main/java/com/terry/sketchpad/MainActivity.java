@@ -450,16 +450,27 @@ public final class MainActivity extends Activity implements SketchView.Listener 
         String make() throws IOException;
     }
 
-    private void openNew(MakePage maker) {
+    private boolean addEmptyPage() {
+        return openNew(new MakePage() {
+            @Override public String make() throws IOException {
+                return library.addPage(book.id, pageName);
+            }
+        });
+    }
+
+    private boolean openNew(MakePage maker) {
         closePanel();
         if (!saveNow()) {
-            return;
+            return false;
         }
         try {
+            String old = pageName;
             openPage(book.id, maker.make());
+            return !pageName.equals(old);
         } catch (IOException e) {
             Log.e(TAG, "cannot add a page", e);
             toast("No page could be added: " + e.getMessage());
+            return false;
         }
     }
 
@@ -474,11 +485,7 @@ public final class MainActivity extends Activity implements SketchView.Listener 
             p.addView(turn, new LinearLayout.LayoutParams(Theme.dp(this, 320), -2));
             Panels.addAction(p, "New page", "After this one", new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    openNew(new MakePage() {
-                        @Override public String make() throws IOException {
-                            return library.addPage(book.id, pageName);
-                        }
-                    });
+                    addEmptyPage();
                 }
             });
             Panels.addAction(p, "Duplicate page", "Same layers, to change a little", new View.OnClickListener() {
@@ -1382,6 +1389,15 @@ public final class MainActivity extends Activity implements SketchView.Listener 
 
     private View menuPanel() {
         LinearLayout menu = Panels.menu(this, "Sketchbook");
+        if (book != null) {
+            Panels.addAction(menu, "New picture", "This one is kept", new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (addEmptyPage()) {
+                        toast("A new page. Your other pictures are in the open book.");
+                    }
+                }
+            });
+        }
         Panels.addAction(menu, "Trace a picture", "Import one, faintly behind your drawing", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 closePanel();

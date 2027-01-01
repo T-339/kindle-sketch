@@ -1173,4 +1173,22 @@ public class ScreensTest {
         press(a, "Close Sketchbook");
         assertTrue(a.isFinishing());
     }
+
+    @Test public void newPictureFromTheMenuKeepsTheOldOne() throws Exception {
+        MainActivity a = Robolectric.buildActivity(MainActivity.class).setup().get();
+        look(a, "n0");
+        stroke(a, 500, 400, 700, 400);
+        Bitmap old = look(a, "n1");
+        press(a, "Menu");
+        look(a, "menu-new");
+        press(a, "New picture");
+        waitForStorage();
+        assertEquals("empty", Color.WHITE, look(a, "n2").getPixel(500, 400));
+        assertNull("menu closed", find(a.getWindow().getDecorView(), "New picture"));
+        press(a, "Pages");
+        press(a, "Page before");
+        waitForStorage();
+        press(a, "Pages");                  // the panel stays open
+        assertTrue("the old one is back", sameDrawing(old, look(a, "n3")));
+    }
 }
